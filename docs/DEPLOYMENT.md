@@ -126,3 +126,36 @@ pg_restore --clean --if-exists --dbname="$env:STUDYFLOW_DATABASE_URL_PG" studyfl
 3. Tes shared dan build Android/desktop.
 
 Repo privat memakai kuota menit GitHub Actions akun; perubahan yang hanya menyentuh dokumentasi tidak menjalankan CI.
+4. Tes instrumentasi Android di emulator.
+5. Evaluasi RAG dengan embedding Gemini (mingguan dan push ke `main`; butuh secret `STUDYFLOW_GEMINI_API_KEY`).
+
+## 6. Rilis otomatis
+
+`.github/workflows/release.yml` berjalan saat tag `v*` di-push. Ia membangun APK bertanda tangan (Linux) serta installer `.exe` dan ZIP portabel (Windows), menerbitkan satu GitHub Release dengan tabel SHA-256, lalu menghapus aset rilis lama agar ukuran Releases tidak bertambah. Catatan dan tag rilis lama tetap ada.
+
+Sekali saja, isi di **Settings > Secrets and variables > Actions**:
+
+| Jenis | Nama | Isi |
+|---|---|---|
+| Variable | `STUDYFLOW_SUPABASE_URL`, `STUDYFLOW_API_BASE_URL` | URL server (HTTPS) |
+| Variable | `STUDYFLOW_SUPABASE_PUBLISHABLE_KEY` | Kunci publik yang sama dengan `local.properties` |
+| Secret | `STUDYFLOW_KEYSTORE_BASE64` | Isi keystore dalam base64 |
+| Secret | `STUDYFLOW_KEYSTORE_PASSWORD`, `STUDYFLOW_KEY_ALIAS`, `STUDYFLOW_KEY_PASSWORD` | Nilai dari `keystore.properties` |
+
+Secret bisa diisi dari PowerShell tanpa menampilkan nilainya:
+
+```powershell
+$p = ConvertFrom-StringData ((Get-Content keystore.properties -Raw) -replace '\', '/')
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($p.storeFile)) | gh secret set STUDYFLOW_KEYSTORE_BASE64
+$p.storePassword | gh secret set STUDYFLOW_KEYSTORE_PASSWORD
+$p.keyAlias | gh secret set STUDYFLOW_KEY_ALIAS
+$p.keyPassword | gh secret set STUDYFLOW_KEY_PASSWORD
+```
+
+Langkah rilis:
+
+1. Naikkan `studyflow.version` di `gradle.properties` dan `versionCode` di `androidApp/build.gradle.kts`.
+2. Tulis catatan rilis di `docs/release-notes/<versi>.md` (tanpa bagian unduhan; tabel unduhan dibuat workflow).
+3. Gabungkan ke `main`, lalu `git tag v<versi>` dan `git push origin v<versi>`.
+
+Workflow gagal sebelum membangun apa pun bila tag tidak sama dengan `studyflow.version` atau variable belum diisi. Menjalankannya manual (**Run workflow**) hanya membangun artifact tanpa menerbitkan.
