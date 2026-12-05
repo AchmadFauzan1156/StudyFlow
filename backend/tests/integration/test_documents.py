@@ -11,7 +11,7 @@ from app.db.models import AIJob
 from app.documents.storage import LocalStorage, StorageError
 from app.domain import ai
 from app.domain.schemas import AnswerDraft, GenerationResult
-from app.eval.rag_eval import evaluate
+from app.eval.rag_eval import evaluate, evaluate_pipeline
 from app.providers.base import ProviderRejectedError
 from app.providers.fake import FakeEmbedder, FakeProvider
 from app.worker.runner import Worker
@@ -289,6 +289,19 @@ def test_rag_fixture_retrieval_baseline():
     report = evaluate(FIXTURE, FakeEmbedder(AppEnv.TEST, 768), top_k=3)
     assert report.total == 6 and len(report.relevant_distances) == 6
     assert min(report.out_of_scope_distances) > max(report.relevant_distances), report
+
+
+def test_rag_fixture_through_hybrid_pipeline(engine):
+    # Jalur produksi: semua pertanyaan relevan mendapat konteks, pertanyaan di luar materi tidak.
+    with sessionmaker(bind=engine)() as session:
+        try:
+            report = evaluate_pipeline(FIXTURE, FakeEmbedder(AppEnv.TEST, 768), session, top_k=3, max_distance=0.9)
+        finally:
+            session.rollback()
+    assert report.unanswered == [] and report.leaked == [], report
+    assert report.hit_rate >= 0.8, report
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM document_chunks")).scalar() == 0
 
 
 # ---------- Antrean, lease, dan status indexing ----------
