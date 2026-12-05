@@ -252,3 +252,73 @@ def test_concurrent_pushes_keep_unique_ordered_sequence(client, engine):
     with engine.connect() as conn:
         seqs = conn.execute(text("SELECT seq FROM sync_changes ORDER BY seq")).scalars().all()
     assert seqs == list(range(1, 21))
+
+
+# ---------- Merge per-field ----------
+
+
+def _task_payload(course_id, **overrides) -> dict:
+    return {"course_id": str(course_id), "title": "Laporan", "description": "", "due_at": 1_790_000_000_000,
+            "time_zone_id": "Asia/Jakarta", "status": "TODO"} | overrides
+
+
+def _with_fields(m: dict, *fields: str) -> dict:
+    return m | {"changed_fields": list(fields)}
+
+
+def test_concurrent_edits_to_different_fields_are_merged(client, auth):
+    course_id = create_course(client, auth, ALICE)
+    task_id = uuid.uuid4()
+    push(client, auth, ALICE, mutation("task", task_id, "create", payload=_task_payload(course_id)))
+    # Perangkat A mengganti judul (v1 -> v2).
+    [a] = push(client, auth, ALICE, _with_fields(
+        mutation("task", task_id, "update", 1, _task_payload(course_id, title="Laporan akhir")), "title"))
+    assert a["status"] == "applied" and a["version"] == 2
+    # Perangkat B, masih di v1, menandai selesai: field berbeda, jadi digabung tanpa konflik.
+    [b] = push(client, auth, ALICE, _with_fields(
+        mutation("task", task_id, "update", 1, _task_payload(course_id, status="DONE")), "status"))
+    assert b["status"] == "applied" and b["version"] == 3
+    changes, _ = pull_all(client, auth, ALICE)
+    task = next(c["entity"] for c in changes if c["entity"]["id"] == str(task_id))
+    assert task["title"] == "Laporan akhir" and task["status"] == "DONE" and task["version"] == 3
+
+
+def test_concurrent_edits_to_same_field_still_conflict(client, auth):
+    course_id = create_course(client, auth, ALICE)
+    task_id = uuid.uuid4()
+    push(client, auth, ALICE, mutation("task", task_id, "create", payload=_task_payload(course_id)))
+    push(client, auth, ALICE, _with_fields(
+        mutation("task", task_id, "update", 1, _task_payload(course_id, title="Versi A")), "title"))
+    [b] = push(client, auth, ALICE, _with_fields(
+        mutation("task", task_id, "update", 1, _task_payload(course_id, title="Versi B", status="DONE")),
+        "title", "status"))
+    assert b["status"] == "conflict" and b["server_entity"]["title"] == "Versi A"
+
+
+def test_merge_is_not_used_without_changed_fields_or_after_delete_or_for_moves(client, auth):
+    course_id, other_course = create_course(client, auth, ALICE), create_course(client, auth, ALICE, "Lain")
+    note_id = uuid.uuid4()
+    note = {"course_id": str(course_id), "title": "A", "content": "x"}
+    push(client, auth, ALICE, mutation("note", note_id, "create", payload=note))
+    push(client, auth, ALICE, _with_fields(mutation("note", note_id, "update", 1, note | {"title": "B"}), "title"))
+    # Klien lama (tanpa changed_fields) tetap mendapat konflik seperti sebelumnya.
+    [old] = push(client, auth, ALICE, mutation("note", note_id, "update", 1, note | {"content": "y"}))
+    assert old["status"] == "conflict"
+    # Memindahkan ke mata kuliah lain tidak pernah digabung otomatis.
+    [move] = push(client, auth, ALICE, _with_fields(
+        mutation("note", note_id, "update", 1, note | {"course_id": str(other_course)}), "course_id"))
+    assert move["status"] == "conflict"
+    push(client, auth, ALICE, mutation("note", note_id, "delete", 2, {"deleted_at": 1}))
+    [after_delete] = push(client, auth, ALICE, _with_fields(
+        mutation("note", note_id, "update", 1, note | {"content": "z"}), "content"))
+    assert after_delete["status"] == "conflict"
+
+
+def test_rows_without_field_history_fall_back_to_conflict(client, auth, engine):
+    course_id = create_course(client, auth, ALICE)
+    push(client, auth, ALICE, mutation("course", course_id, "update", 1, {"name": "Baru", "semester": None}))
+    with engine.begin() as conn:  # baris sebelum migrasi 0007
+        conn.execute(text("UPDATE courses SET field_versions = '{}'::jsonb"))
+    [r] = push(client, auth, ALICE, _with_fields(
+        mutation("course", course_id, "update", 1, {"name": "Kriptografi", "semester": "5"}), "semester"))
+    assert r["status"] == "conflict"

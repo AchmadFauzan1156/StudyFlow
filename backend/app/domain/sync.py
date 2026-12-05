@@ -8,6 +8,9 @@ Aturan:
   mutation_id sama dengan payload berbeda ditolak.
 - Update/delete memakai optimistic concurrency (`base_version`). Ketidakcocokan menghasilkan
   `conflict` beserta salinan server; tidak ada edit yang ditimpa diam-diam.
+- Merge per-field: update dengan base_version lama tetap diterapkan bila klien menyebut `changed_fields`
+  dan tidak satu pun field itu berubah di server setelah base_version (dilacak di `field_versions`).
+  Hanya field yang diubah klien yang ditulis; perubahan perangkat lain pada field lain dipertahankan.
 - Delete adalah tombstone. Delete course ikut men-tombstone catatan dan tugasnya.
 """
 
@@ -48,6 +51,8 @@ class MutationIn(BaseModel):
     operation: Operation
     base_version: int = Field(ge=0)
     payload: dict[str, Any] = {}
+    # Field payload yang diubah pengguna sejak base_version (opsional; klien lama tidak mengirimnya).
+    changed_fields: list[str] | None = None
 
 
 class PushRequest(BaseModel):
@@ -174,7 +179,7 @@ def payload_hash(m: MutationIn) -> str:
             "operation": m.operation.value,
             "base_version": m.base_version,
             "payload": m.payload,
-        },
+        } | ({"changed_fields": sorted(m.changed_fields)} if m.changed_fields is not None else {}),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -285,35 +290,63 @@ def _apply(ctx: _PushContext, m: MutationIn) -> MutationResult:
     # Cek versi sebelum validasi payload/induk: klien butuh salinan server untuk menyelesaikan konflik.
     if m.operation is Operation.CREATE and row is not None:
         return _conflict(m, row)
+    merge_only: set[str] | None = None
     if m.operation is Operation.UPDATE:
         if row is None:
             return _rejected(m, "not_found")
         if row.version != m.base_version:
-            return _conflict(m, row)
+            merge_only = _mergeable_fields(m, row)
+            if merge_only is None:
+                return _conflict(m, row)
 
     try:
         payload = _PAYLOADS[m.entity_type].model_validate(m.payload)
     except ValidationError:
         return _rejected(m, "invalid_payload")
     fields = _fields_from_payload(m.entity_type, payload)
+    if merge_only is not None:
+        fields = {k: v for k, v in fields.items() if k in merge_only}
     if "course_id" in fields and not _parent_ok(ctx, fields["course_id"]):
         return _rejected(m, "parent_not_found")
 
     if m.operation is Operation.CREATE:
         row = model(id=m.entity_id, user_id=ctx.user_id, version=1, created_at=ctx.now,
-                    updated_at=ctx.now, **fields)
+                    updated_at=ctx.now, field_versions=dict.fromkeys(_tracked(fields), 1), **fields)
         ctx.session.add(row)
     else:
-        for key, value in fields.items():
-            setattr(row, key, value)
+        changed = [key for key, value in fields.items() if getattr(row, key) != value]
+        for key in changed:
+            setattr(row, key, fields[key])
         # Update dengan base_version yang cocok juga memulihkan entity yang terhapus
         # (dipakai saat pengguna memilih "pakai versi saya" pada konflik hapus).
         row.deleted_at = None
         row.version += 1
         row.updated_at = ctx.now
+        # Salinan baru agar SQLAlchemy mendeteksi perubahan kolom JSONB.
+        row.field_versions = {**(row.field_versions or {}), **dict.fromkeys(_tracked(changed), row.version)}
     ctx.session.flush()
     ctx.record_change(m.entity_type, row.id)
     return _applied(m, row.version)
+
+
+def _tracked(names) -> list[str]:
+    # course_id tidak bisa diubah lewat merge: memindahkan entity antar mata kuliah selalu dianggap konflik.
+    return [n for n in names if n != "course_id"]
+
+
+def _mergeable_fields(m: MutationIn, row: Course | Note | Task) -> set[str] | None:
+    """Field yang aman ditulis meski base_version tertinggal, atau None jika harus konflik."""
+    if not m.changed_fields or row.deleted_at is not None:
+        return None
+    allowed = set(_PAYLOADS[m.entity_type].model_fields) - {"course_id"}
+    requested = set(m.changed_fields)
+    if not requested <= allowed:
+        return None
+    versions = row.field_versions or {}
+    # Field tanpa catatan dianggap berubah pada versi saat ini (konservatif).
+    if any(versions.get(name, row.version) > m.base_version for name in requested):
+        return None
+    return requested
 
 
 def _fields_from_payload(entity_type: EntityType, payload: BaseModel) -> dict[str, Any]:
