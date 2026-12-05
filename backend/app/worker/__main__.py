@@ -2,14 +2,16 @@ import logging
 import sys
 
 from app.core.config import get_settings
+from app.core.logging import configure_logging
 from app.worker.bootstrap import build_worker
 
 logger = logging.getLogger("studyflow.worker")
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    worker = build_worker(get_settings())
+    settings = get_settings()
+    configure_logging(settings.log_format)
+    worker = build_worker(settings)
     if worker is None:
         return 1
     try:

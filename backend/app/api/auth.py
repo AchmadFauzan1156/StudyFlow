@@ -8,6 +8,7 @@ import jwt
 from fastapi import Depends, Request
 
 from app.api.errors import ApiError
+from app.api.ratelimit import RateLimiter
 from app.core.config import Settings, get_settings
 
 _ASYMMETRIC_ALGS = ("ES256", "RS256")
@@ -58,7 +59,15 @@ def get_current_user_id(
     scheme, _, token = header.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise _unauthorized("Header Authorization Bearer diperlukan")
-    return verify_access_token(token.strip(), settings)
+    user_id = verify_access_token(token.strip(), settings)
+    request.state.user_id = user_id
+    limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
+    if limiter is not None and (wait := limiter.check(user_id)) is not None:
+        raise ApiError(
+            429, "rate_limited", "Terlalu banyak permintaan. Coba lagi sebentar lagi.",
+            headers={"Retry-After": RateLimiter.retry_after_header(wait)},
+        )
+    return user_id
 
 
 CurrentUser = Annotated[uuid.UUID, Depends(get_current_user_id)]
