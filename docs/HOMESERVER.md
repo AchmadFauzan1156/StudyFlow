@@ -86,6 +86,45 @@ Pengaman otomatis:
   job AI selesai lebih dari 30 hari yang tidak dirujuk hasil apa pun. Catatan yang dihapus pengguna (tombstone)
   tidak dibersihkan agar perangkat yang lama offline tetap tahu catatan itu sudah dihapus.
 
+## Pemantauan
+
+Tiga lapis, dari dalam ke luar:
+
+1. **Uptime Kuma** (container `uptime-kuma`) memeriksa layanan dari dalam rumah dan mengirim notifikasi
+   (Telegram, ntfy, email, dan lain-lain). Antarmukanya hanya di loopback host. Buka dari laptop:
+   ```powershell
+   ssh -N -L 3001:127.0.0.1:3001 studyflow-server
+   ```
+   lalu buka `http://localhost:3001`, buat akun admin pada kunjungan pertama, dan tambahkan monitor:
+
+   | Monitor | Jenis | URL / target | Arti bila gagal |
+   | --- | --- | --- | --- |
+   | API siap | HTTP(s), harus 200 | `http://api:8000/health/ready` | Database, antrean, atau API bermasalah |
+   | Auth | HTTP(s) | `http://auth:9999/health` | Login dan refresh token gagal |
+   | Pintu publik | HTTP(s) | `https://<mesin>.<tailnet>.ts.net/health/live` | Funnel atau Caddy mati |
+   | Antrean AI | HTTP(s) - Keyword `studyflow_ai_queue_oldest_seconds 0` | `http://api:8000/metrics` | Ada job yang menunggu (lihat juga log worker) |
+
+2. **Pemantau luar** (`studyflow-heartbeat.timer`) tiap 5 menit mengecek `/health/ready` lewat alamat publik dan
+   melapor ke [Healthchecks.io](https://healthchecks.io) (gratis). Bila server, listrik, atau internet rumah mati,
+   laporan berhenti dan Healthchecks.io yang mengirim notifikasi. Buat check dengan periode 5 menit dan grace
+   10 menit, lalu:
+   ```sh
+   echo 'HEARTBEAT_URL=https://hc-ping.com/<uuid>' > /opt/studyflow/monitor.env && chmod 600 /opt/studyflow/monitor.env
+   cp /opt/studyflow/app/deploy/homeserver/systemd/studyflow-heartbeat.* /etc/systemd/system/
+   systemctl daemon-reload && systemctl enable --now studyflow-heartbeat.timer
+   ```
+
+3. **Sentry** (opsional) mengumpulkan galat API dan worker beserta jejaknya. Isi `STUDYFLOW_SENTRY_DSN` di `.env`
+   lalu `docker compose up -d`. Data pribadi, header, dan isi permintaan tidak dikirim.
+
+Metrik format Prometheus ada di `http://api:8000/metrics` (hanya jaringan internal; Caddy membalas 404 dari
+internet): jumlah job AI per jenis dan status, umur job tertua yang menunggu, job gagal 24 jam per kode galat,
+kuota AI global hari ini dan batasnya, pengguna AI hari ini, serta versi dokumen per status. Dari host:
+
+```sh
+docker compose exec api python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/metrics').read().decode())"
+```
+
 ## Backup dan pemulihan
 
 `studyflow-backup.timer` menjalankan `scripts/backup.sh` setiap hari pukul 02.30. Isinya dump database

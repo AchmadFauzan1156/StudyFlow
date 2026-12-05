@@ -119,3 +119,14 @@ services:
       auth:
         condition: service_healthy
     logging: *logging
+
+  # Pemantau di dalam rumah: memeriksa API, auth, dan pintu masuk publik, lalu mengirim notifikasi.
+  # Antarmuka hanya di loopback host; buka lewat SSH tunnel (lihat docs/HOMESERVER.md).
+  uptime-kuma:
+    image: louislam/uptime-kuma:2.5.9-slim
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ${DATA_DIR:-/opt/studyflow/data}/uptime-kuma:/app/data
+    logging: *logging
