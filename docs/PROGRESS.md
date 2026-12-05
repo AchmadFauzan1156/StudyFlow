@@ -12,6 +12,9 @@
 - Status jawaban lewat Server-Sent Events (LISTEN/NOTIFY), polling tetap sebagai cadangan. Token streaming sengaja tidak dipakai: jawaban diverifikasi sumbernya sebelum disimpan.
 - Merge per-field: edit di field berbeda dari dua perangkat digabung tanpa konflik (`field_versions`, `changed_fields`; Room v4).
 - CI: tes instrumentasi di emulator Android, Dependabot (Gradle, uv, Actions, Docker).
+- Dialog konflik menampilkan perbedaan per kata antara versi server dan versi di perangkat.
+- Pemantauan: Uptime Kuma di server, heartbeat ke pemantau luar (Healthchecks.io) tiap 5 menit, Sentry opsional, dan metrik Prometheus internal (`/metrics`) untuk job AI, kuota, dan dokumen.
+- Rilis otomatis dari tag `v*` (`.github/workflows/release.yml`): APK bertanda tangan, `.exe`, ZIP, checksum; aset rilis lama dihapus.
 
 ## Checkpoint 7 — Kualitas dan persiapan deploy gratis (11 Oktober 2026)
 
