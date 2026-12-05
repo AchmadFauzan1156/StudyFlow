@@ -159,4 +159,8 @@ class MaterialsApi(private val api: ApiCaller) {
     suspend fun messages(threadId: String): List<MessageDto> = api.call(ListSerializer(MessageDto.serializer())) { token ->
         get(api.url("/v1/chat/threads/$threadId/messages")) { authorize(token) }
     }
+
+    /** Event "changed" setiap status jawaban di thread berubah (SSE). Selesai saat server menutup stream. */
+    suspend fun threadEvents(threadId: String, onChanged: suspend () -> Unit) =
+        api.events("/v1/chat/threads/$threadId/events") { if (it == "changed") onChanged() }
 }

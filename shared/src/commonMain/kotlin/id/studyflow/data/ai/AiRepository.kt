@@ -88,6 +88,9 @@ class AiRepository(
     suspend fun messages(threadId: String): Loaded<List<MessageDto>> =
         cached("messages:$threadId", ListSerializer(MessageDto.serializer())) { materials.messages(threadId) }
 
+    /** Mendengarkan perubahan status jawaban (SSE). Melempar exception bila stream tidak tersedia. */
+    suspend fun threadEvents(threadId: String, onChanged: suspend () -> Unit) = materials.threadEvents(threadId, onChanged)
+
     suspend fun noteReadiness(noteId: String): NoteReadiness {
         val note = databases.db.noteDao().getById(noteId) ?: return NoteReadiness.NotFound
         if (note.deletedAt != null) return NoteReadiness.NotFound
