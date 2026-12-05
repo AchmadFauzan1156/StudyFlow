@@ -16,6 +16,10 @@
 		@authAdmin path /auth/v1/admin /auth/v1/admin/*
 		respond @authAdmin 404
 
+		# Metrik hanya untuk jaringan internal (Uptime Kuma, scrape lokal).
+		@internal path /metrics
+		respond @internal 404
+
 		handle_path /auth/v1/* {
 			reverse_proxy auth:9999
 		}

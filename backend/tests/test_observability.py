@@ -79,3 +79,39 @@ def test_access_log_uses_route_template_and_skips_health(client):
     assert record.path == "/v1/jobs/{job_id}"
     assert record.status == 401
     assert record.request_id
+
+
+def test_sentry_disabled_without_dsn(monkeypatch):
+    from app.core.config import Settings
+    from app.core.monitoring import init_sentry
+
+    calls = []
+    monkeypatch.setattr("sentry_sdk.init", lambda **kw: calls.append(kw))
+    assert init_sentry(Settings(_env_file=None), "api") is False
+    assert init_sentry(Settings(_env_file=None, sentry_dsn=" "), "api") is False
+    assert calls == []
+
+
+def test_sentry_init_never_sends_personal_data(monkeypatch):
+    from app.core.config import Settings
+    from app.core.monitoring import init_sentry
+
+    calls = []
+    monkeypatch.setattr("sentry_sdk.init", lambda **kw: calls.append(kw))
+    monkeypatch.setattr("sentry_sdk.set_tag", lambda *a: None)
+    settings = Settings(_env_file=None, sentry_dsn="https://key@o0.ingest.sentry.io/1")
+    assert init_sentry(settings, "worker") is True
+    (kwargs,) = calls
+    assert kwargs["send_default_pii"] is False
+    assert kwargs["max_request_body_size"] == "never"
+    assert kwargs["traces_sample_rate"] == 0.0
+    assert kwargs["server_name"] == "worker"
+
+
+def test_metrics_without_database_reports_down():
+    from app.api.metrics import collect
+    from app.core.config import Settings
+
+    body = collect(Settings(_env_file=None))
+    assert "studyflow_database_up 0" in body
+    assert 'studyflow_info{version="' in body

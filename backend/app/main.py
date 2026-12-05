@@ -7,11 +7,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import ai, documents, events, health, progress, sync
+from app.api import ai, documents, events, health, metrics, progress, sync
 from app.api.errors import install_error_handling
 from app.api.ratelimit import RateLimiter
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
+from app.core.monitoring import init_sentry
 from app.worker.bootstrap import build_worker
 from app.worker.runner import Worker
 
@@ -24,6 +25,7 @@ WORKER_STOP_TIMEOUT_SECONDS = 10.0
 def create_app(worker_factory: Callable[[Settings], Worker | None] = build_worker) -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_format)
+    init_sentry(settings, "api")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -64,6 +66,7 @@ def create_app(worker_factory: Callable[[Settings], Worker | None] = build_worke
             allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
         )
     app.include_router(health.router)
+    app.include_router(metrics.router)
     app.include_router(sync.router)
     app.include_router(ai.router)
     app.include_router(documents.router)
