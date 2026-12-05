@@ -110,7 +110,7 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 50
     rag_top_k: int = 6
     # Jarak kosinus maksimum agar potongan dianggap relevan (kalibrasi dengan fixture evaluasi).
-    rag_max_distance: float = 0.55
+    rag_max_distance: float = 0.45
 
     # ---------- Dokumen ----------
     # local = folder di disk (development); supabase = Supabase Storage bucket privat.
