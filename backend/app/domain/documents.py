@@ -5,11 +5,12 @@ dokumen yang belum dihapus yang dapat diambil.
 """
 
 import hashlib
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -212,10 +213,50 @@ class RetrievedChunk:
     distance: float
 
 
+# Kata umum pertanyaan berbahasa Indonesia; tanpa ini hampir semua potongan cocok secara kata kunci.
+_STOPWORDS = frozenset({
+    "ada", "adalah", "agar", "akan", "antara", "apa", "apakah", "atau", "bagaimana", "bagi", "bahwa", "banyak",
+    "beberapa", "belum", "berapa", "bisa", "dalam", "dan", "dari", "dengan", "di", "dia", "ini", "itu", "jadi",
+    "jelaskan", "juga", "kalau", "kami", "kamu", "kapan", "karena", "ke", "kenapa", "ketika", "lagi", "lain",
+    "maksud", "mana", "masih", "mengapa", "menurut", "mereka", "misalnya", "nya", "oleh", "pada", "para", "saja",
+    "sama", "saya", "sebagai", "sebutkan", "secara", "sedang", "sehingga", "seperti", "siapa", "suatu", "sudah",
+    "tentang", "tersebut", "untuk", "yaitu", "yang", "the", "a", "an", "and", "or", "of", "to", "in", "on", "for",
+    "is", "are", "what", "how", "why", "which", "with",
+})
+_TERM = re.compile(r"[^\W_]+")
+# Konstanta RRF standar: meredam dominasi peringkat teratas dari satu daftar.
+RRF_K = 60
+CANDIDATE_FACTOR = 4
+MAX_QUERY_TERMS = 12
+
+
+def query_terms(text: str) -> list[str]:
+    """Kata kunci bermakna dari pertanyaan (huruf kecil, tanpa kata umum, unik, urutan dipertahankan)."""
+    terms = []
+    for token in _TERM.findall(text.lower()):
+        if token in _STOPWORDS or (len(token) < 3 and not any(ch.isdigit() for ch in token)):
+            continue
+        if token not in terms:
+            terms.append(token)
+    return terms[:MAX_QUERY_TERMS]
+
+
+def _required_matches(terms: list[str]) -> int:
+    # Satu-dua kata kunci: cukup satu cocok. Lebih banyak: minimal dua, agar satu kata umum tidak cukup.
+    return 1 if len(terms) <= 2 else 2
+
+
 def retrieve(session: Session, user_id: uuid.UUID, course_id: uuid.UUID, document_id: uuid.UUID | None,
-             query_vector: list[float], embedding_model: str, top_k: int, max_distance: float) -> list[RetrievedChunk]:
+             query_vector: list[float], embedding_model: str, top_k: int, max_distance: float,
+             query_text: str | None = None) -> list[RetrievedChunk]:
+    """Pencarian hybrid: vektor (makna) + teks penuh (istilah persis), digabung dengan Reciprocal Rank Fusion.
+
+    Potongan hanya lolos jika relevan menurut salah satu cara: jarak vektor <= max_distance, atau memuat cukup
+    kata kunci pertanyaan. Tanpa keduanya hasil kosong, sehingga pertanyaan di luar materi tetap dijawab jujur.
+    """
+    candidates = top_k * CANDIDATE_FACTOR
     distance = DocumentChunk.embedding.cosine_distance(query_vector).label("distance")
-    stmt = (
+    base = (
         select(DocumentChunk, Document.id, Document.title, distance)
         .join(DocumentVersion, DocumentVersion.id == DocumentChunk.document_version_id)
         .join(Document, Document.id == DocumentVersion.document_id)
@@ -228,16 +269,55 @@ def retrieve(session: Session, user_id: uuid.UUID, course_id: uuid.UUID, documen
             Document.active_version_id == DocumentVersion.id,
             DocumentChunk.embedding_model == embedding_model,
         )
-        .order_by(distance)
-        .limit(top_k)
     )
     if document_id is not None:
-        stmt = stmt.where(Document.id == document_id)
-    return [
-        RetrievedChunk(chunk.id, doc_id, title, chunk.page_start, chunk.page_end, chunk.text, float(dist))
-        for chunk, doc_id, title, dist in session.execute(stmt).all()
-        if dist <= max_distance
-    ]
+        base = base.where(Document.id == document_id)
+
+    rows: dict[uuid.UUID, RetrievedChunk] = {}
+    scores: dict[uuid.UUID, float] = {}
+    eligible: set[uuid.UUID] = set()
+
+    def collect(stmt, is_eligible) -> None:
+        for rank, (chunk, doc_id, title, dist) in enumerate(session.execute(stmt).all()):
+            item = RetrievedChunk(chunk.id, doc_id, title, chunk.page_start, chunk.page_end, chunk.text, float(dist))
+            rows[chunk.id] = item
+            scores[chunk.id] = scores.get(chunk.id, 0.0) + 1.0 / (RRF_K + rank + 1)
+            if is_eligible(item):
+                eligible.add(chunk.id)
+
+    collect(base.order_by(distance).limit(candidates), lambda item: item.distance <= max_distance)
+
+    terms = query_terms(query_text or "")
+    if terms:
+        tsquery = func.to_tsquery("simple", " | ".join(terms))
+        rank = func.ts_rank_cd(DocumentChunk.search_tsv, tsquery)
+        keyword_stmt = (
+            base.where(DocumentChunk.search_tsv.op("@@")(tsquery)).order_by(rank.desc()).limit(candidates)
+        )
+        needed = _required_matches(terms)
+        term_set = set(terms)
+
+        def lexically_relevant(item: RetrievedChunk) -> bool:
+            return len(term_set & set(_TERM.findall(item.text.lower()))) >= needed
+
+        collect(keyword_stmt, lexically_relevant)
+
+    ranked = sorted(eligible, key=lambda chunk_id: (-scores[chunk_id], rows[chunk_id].distance))
+    return [rows[chunk_id] for chunk_id in ranked[:top_k]]
+
+
+# Pertanyaan sependek ini di thread yang sudah berjalan dianggap lanjutan ("kalau yang kedua?").
+FOLLOW_UP_MAX_WORDS = 8
+
+
+def contextual_query(previous_question: str | None, question: str) -> str | None:
+    """Penulisan ulang berbasis aturan untuk pertanyaan lanjutan: gabungkan dengan pertanyaan sebelumnya.
+
+    Tanpa panggilan model tambahan, jadi tidak memakan kuota AI harian. None = pertanyaan berdiri sendiri.
+    """
+    if not previous_question or len(question.split()) > FOLLOW_UP_MAX_WORDS:
+        return None
+    return f"{previous_question.strip()} {question.strip()}"
 
 
 def source_ref(chunk: RetrievedChunk) -> dict:

@@ -7,6 +7,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -17,7 +18,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -327,6 +328,8 @@ class DocumentChunk(Base):
     char_end: Mapped[int] = mapped_column(Integer)
     embedding_model: Mapped[str] = mapped_column(String(120))
     embedding: Mapped[list] = mapped_column(Vector(EMBEDDING_DIM))
+    # Dihasilkan database (migrasi 0005); tidak pernah ditulis aplikasi.
+    search_tsv: Mapped[str] = mapped_column(TSVECTOR, Computed("to_tsvector('simple', text)", persisted=True))
 
 
 class ChatThread(Base):
