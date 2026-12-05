@@ -22,7 +22,7 @@ android {
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         // Naikkan setiap rilis agar APK baru bisa dipasang menimpa versi lama.
-        versionCode = 3
+        versionCode = 4
         versionName = providers.gradleProperty("studyflow.version").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
