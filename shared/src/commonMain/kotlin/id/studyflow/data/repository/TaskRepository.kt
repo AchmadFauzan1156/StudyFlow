@@ -74,7 +74,7 @@ class TaskRepository(private val databases: DatabaseManager, private val mutatio
             )
             if (updated.copy(updatedAt = current.updatedAt, pendingSync = current.pendingSync) == current) return@write
             db.taskDao().upsert(updated)
-            enqueue(EntityType.TASK, id, Operation.UPDATE, current.version, updated.payload())
+            enqueue(EntityType.TASK, id, Operation.UPDATE, current.version, updated.payload(), current.payload())
         }
     }
 

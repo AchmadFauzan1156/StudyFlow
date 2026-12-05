@@ -185,6 +185,7 @@ class SyncEngine(private val databases: DatabaseManager, private val api: SyncAp
         operation = operation.lowercase(),
         baseVersion = baseVersion,
         payload = ApiJson.decodeFromString(JsonObject.serializer(), payload),
+        changedFields = changedFields?.split(',')?.filter { it.isNotEmpty() },
     )
 
     companion object {
