@@ -67,6 +67,16 @@ interface TaskDao {
     )
     fun observeAllWithCourse(): Flow<List<TaskWithCourse>>
 
+    /** Tugas aktif yang belum selesai, untuk pengingat tenggat. */
+    @Query(
+        """
+        SELECT t.*, c.name AS course_name
+        FROM tasks t JOIN courses c ON c.id = t.course_id
+        WHERE t.deleted_at IS NULL AND c.deleted_at IS NULL AND t.status != 'DONE'
+        """,
+    )
+    fun observeOpenWithCourse(): Flow<List<TaskWithCourse>>
+
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun getById(id: String): TaskEntity?
 
