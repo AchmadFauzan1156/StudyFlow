@@ -295,13 +295,24 @@ class Worker:
             thread = session.get(ChatThread, question.thread_id)
             user_id, course_id, document_id = job.user_id, thread.course_id, thread.document_id
             question_text = question.content
+            previous = session.scalars(
+                select(ChatMessage.content).where(
+                    ChatMessage.thread_id == thread.id, ChatMessage.user_id == user_id, ChatMessage.role == "user",
+                    ChatMessage.created_at < question.created_at,
+                ).order_by(ChatMessage.created_at.desc()).limit(1)
+            ).first()
 
-        query_vector = self._call(job_id, attempt, lambda: self.embedder.embed_query(question_text),
+        rewritten = documents.contextual_query(previous, question_text)
+        search_text = rewritten or question_text
+        query_vector = self._call(job_id, attempt, lambda: self.embedder.embed_query(search_text),
                                   self.embedder.model)
         with self.session_factory() as session:
             retrieved = documents.retrieve(session, user_id, course_id, document_id, query_vector,
                                            self.embedder.model, self.settings.rag_top_k,
-                                           self.settings.rag_max_distance)
+                                           self.settings.rag_max_distance, query_text=search_text)
+        model_question = (
+            f"{question_text}\n(Lanjutan dari pertanyaan sebelumnya: {previous.strip()})" if rewritten else question_text
+        )
 
         if not retrieved:
             # Tidak ada konteks yang cukup: jawab jujur tanpa memanggil model generatif.
@@ -325,7 +336,7 @@ class Worker:
                 raise ProviderInvalidOutputError("jawaban tanpa sumber")
 
         model_id = getattr(self.provider, "model", None)
-        result = self._call(job_id, attempt, lambda: self.provider.answer(question_text, contexts), model_id,
+        result = self._call(job_id, attempt, lambda: self.provider.answer(model_question, contexts), model_id,
                             validate=validate)
         answer = result.output
         refs = [documents.source_ref(by_label[s]) for s in dict.fromkeys(answer.source_ids)] if answer.answerable else []

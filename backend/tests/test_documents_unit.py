@@ -208,3 +208,20 @@ def test_supabase_storage_uses_private_object_api():
     assert put.headers["authorization"] == "Bearer sb_secret_x" and put.headers["x-upsert"] == "false"
     assert str(get.url) == "https://abc.supabase.co/storage/v1/object/documents/u/d/v.pdf"
     assert (delete.method, json.loads(delete.content)) == ("DELETE", {"prefixes": ["u/d/v.pdf"]})
+
+
+def test_query_terms_drop_stopwords_and_keep_short_codes():
+    from app.domain.documents import query_terms
+
+    assert query_terms("Apa itu algoritma RSA dan AES-256 di bab 2?") == ["algoritma", "rsa", "aes", "256", "bab", "2"]
+    assert query_terms("apa yang dimaksud?") == ["dimaksud"]
+    assert query_terms("snake_case it's") == ["snake", "case"]
+
+
+def test_contextual_query_only_for_short_follow_ups():
+    from app.domain.documents import contextual_query
+
+    assert contextual_query(None, "lalu keamanannya?") is None
+    assert contextual_query("Apa itu RSA?", "lalu keamanannya?") == "Apa itu RSA? lalu keamanannya?"
+    long_question = "Bagaimana cara kerja tanda tangan digital dengan kunci privat pengirim?"
+    assert contextual_query("Apa itu RSA?", long_question) is None
