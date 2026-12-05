@@ -13,10 +13,10 @@ Aplikasi belajar pribadi untuk mahasiswa. Simpan catatan per mata kuliah, kelola
 |---|---|
 | Aplikasi (Android dan desktop Windows) | Kotlin Multiplatform + Compose Multiplatform |
 | Backend (API dan worker AI) | Python + FastAPI + PostgreSQL (pgvector) |
-| Akun dan database terkelola | Supabase |
+| Server (API, worker, database, akun) | Home server pribadi: Docker Compose (PostgreSQL + pgvector, GoTrue, Caddy) lewat Tailscale Funnel |
 | AI | Google Gemini (free tier), atau API kompatibel OpenAI |
 
-**Ingin langsung memakai aplikasinya?** Unduh installer Windows (`.exe`) atau APK Android dari [Releases](https://github.com/AchmadFauzan1156/StudyFlow/releases/latest); langkahnya ada di [docs/INSTALL.md](docs/INSTALL.md). Aplikasi rilis sudah terhubung ke server online gratis.
+**Ingin langsung memakai aplikasinya?** Unduh installer Windows (`.exe`) atau APK Android dari [Releases](https://github.com/AchmadFauzan1156/StudyFlow/releases/latest); langkahnya ada di [docs/INSTALL.md](docs/INSTALL.md). Aplikasi rilis terhubung ke home server pribadi; akun dibuat oleh pemilik server (lihat [docs/HOMESERVER.md](docs/HOMESERVER.md)).
 
 ## Daftar isi
 
@@ -43,11 +43,14 @@ Semua fase yang direncanakan (0–6) sudah selesai.
 - **Rangkuman dan kuis pilihan ganda** dari catatan, dengan kuota harian dan riwayat skor yang bisa dibaca offline.
 - **Tanya materi.** Unggah PDF berbasis teks, ajukan pertanyaan, dan dapatkan jawaban beserta sumbernya (judul dan halaman).
 - **Progres belajar.** Penguasaan per topik, rekomendasi latihan, dan latihan kartu (Leitner) dari soal yang pernah dijawab salah.
-- **Siap dirilis.** Docker untuk API dan worker, paket Android dan desktop, serta CI dengan pemindai rahasia.
+- **Pengingat tenggat.** Notifikasi 24 jam dan 1 jam sebelum tenggat tugas (Android dan tray Windows), bisa dimatikan di Pengaturan.
+- **Sinkronisasi latar belakang.** Di Android, sync berjalan tiap jam saat ada jaringan; edit di field berbeda dari dua perangkat digabung otomatis tanpa konflik.
+- **Tanya materi yang lebih tepat.** Pencarian hibrida (vektor + kata kunci, digabung dengan RRF), pertanyaan lanjutan memakai konteks pertanyaan sebelumnya, dan status jawaban dikirim langsung lewat Server-Sent Events.
+- **Siap dirilis.** Home server dengan Docker Compose, log JSON, rate limit, pembersihan data berkala, paket Android dan desktop, serta CI (pemindai rahasia, tes di emulator Android, evaluasi RAG mingguan, Dependabot).
 
 ## Tech stack dan versi
 
-Versi aplikasi: **0.2.1** (`studyflow.version` di `gradle.properties`). Versi library aplikasi diatur di `gradle/libs.versions.toml`; versi backend dikunci di `backend/uv.lock`. Alasan pemilihan dan cara memperbarui ada di [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
+Versi aplikasi: **0.2.2** (`studyflow.version` di `gradle.properties`). Versi library aplikasi diatur di `gradle/libs.versions.toml`; versi backend dikunci di `backend/uv.lock`. Alasan pemilihan dan cara memperbarui ada di [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 
 ### Aplikasi (Android dan Windows)
 
@@ -99,17 +102,16 @@ Versi aplikasi: **0.2.1** (`studyflow.version` di `gradle.properties`). Versi li
 | python-multipart | 0.0.32 | Unggah berkas |
 | uv | 0.12.19 | Manajer dependency dan lingkungan |
 | pytest / ruff | 9.1.1 / 0.16.9 | Tes dan lint |
-| fastapi-cloud-cli | 0.26.0 | Deploy ke FastAPI Cloud |
 
 ### Layanan dan infrastruktur
 
 | Layanan | Paket | Kegunaan |
 |---|---|---|
-| FastAPI Cloud | Hobby (gratis) | Hosting API + worker tertanam |
-| Supabase | Free | Auth (email/kata sandi), PostgreSQL + pgvector, Storage PDF privat |
+| Home server (PC bekas, Debian) | — | Docker Compose: PostgreSQL 17 + pgvector, GoTrue (auth), API, worker, Caddy; backup restic harian |
+| Tailscale Funnel | Gratis | HTTPS publik tanpa IP publik (tembus CGNAT) |
 | Google Gemini API | Free tier | `gemini-3.8-flash` (rangkuman, kuis, jawaban), `gemini-embedding-001` (768 dimensi) |
 | Docker | — | `pgvector/pgvector:pg17` untuk pengembangan dan tes integrasi |
-| GitHub Actions | — | CI: gitleaks, ruff + pytest backend, ktlint + tes aplikasi + build Android/desktop |
+| GitHub Actions | — | CI: gitleaks, ruff + pytest backend, ktlint + tes aplikasi + build Android/desktop, tes instrumentasi di emulator, evaluasi RAG mingguan |
 | GitHub Releases | — | Distribusi `.exe`, ZIP portabel, dan APK |
 
 ## Mulai cepat: mode lokal
@@ -182,7 +184,7 @@ Ingin mencoba semuanya dengan Docker dan tanpa API key? Jalankan `docker compose
 
 ## Mengaktifkan akun dan sinkronisasi
 
-Ada dua tempat yang perlu diisi: aplikasi dan backend. Nilainya diambil dari dashboard Supabase (**Project Settings > API Keys**, dan tombol **Connect**).
+Ada dua tempat yang perlu diisi: aplikasi dan backend. Untuk home server (GoTrue kompatibel dengan klien Supabase Auth), nilai dan cara membuat akun ada di [docs/HOMESERVER.md](docs/HOMESERVER.md). Contoh di bawah memakai proyek Supabase, yang tetap didukung.
 
 **1. Aplikasi: `local.properties` di root proyek.** Nilai ini bukan rahasia dan dibaca saat build, jadi aplikasi harus di-build ulang setelah diubah.
 
@@ -265,7 +267,7 @@ Ambang relevansi diatur dengan fixture evaluasi yang memakai embedding Gemini su
 uv run python -m app.eval.rag_eval tests/fixtures/rag_eval.json
 ```
 
-Laporan menampilkan hit@k serta jarak pertanyaan relevan dan di luar materi. Atur `STUDYFLOW_RAG_MAX_DISTANCE` di antara keduanya.
+Laporan menampilkan hit@k serta jarak pertanyaan relevan dan di luar materi. Atur `STUDYFLOW_RAG_MAX_DISTANCE` di antara keduanya (default 0,45). Dengan database (`STUDYFLOW_DATABASE_URL`), evaluasi menjalankan pipeline pencarian hibrida penuh; `--min-hit-rate 0.8` membuat perintah gagal bila kualitas turun (dipakai CI mingguan).
 
 ## Penyimpanan PDF
 
@@ -352,7 +354,8 @@ Tanpa variabel `STUDYFLOW_E2E_*`, tes E2E dilewati.
 | Dokumen | Isi |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Memasang aplikasi di Windows dan Android (untuk pengguna) |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deployment ke server (termasuk deploy gratis FastAPI Cloud + Supabase + Gemini), build rilis, backup |
+| [docs/HOMESERVER.md](docs/HOMESERVER.md) | Server utama: pemasangan, akun, operasi harian, log, backup dan restore |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Alternatif hosting (Supabase + FastAPI Cloud), build rilis |
 | [docs/DEMO.md](docs/DEMO.md) | Skrip demo end-to-end tanpa API key |
 | [docs/API.md](docs/API.md) | Kontrak API |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Keputusan teknis dan alasannya |

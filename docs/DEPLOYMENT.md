@@ -1,5 +1,7 @@
 # Deployment dan backup
 
+> **Server utama sekarang home server pribadi.** Pemasangan, akun, operasi, dan backup ada di [HOMESERVER.md](HOMESERVER.md). Panduan di bawah (Supabase + FastAPI Cloud) tetap berlaku sebagai alternatif hosting dan untuk build rilis.
+
 Panduan ini tidak menjalankan deployment berbayar apa pun. Semua langkah dikerjakan pemilik proyek dengan akunnya sendiri; jangan tempel key ke chat, issue, atau commit.
 
 ## 1. Supabase
