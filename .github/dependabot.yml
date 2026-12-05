@@ -1,0 +1,57 @@
+# Pembaruan dependensi otomatis (bawaan GitHub, tanpa aplikasi tambahan). PR dikelompokkan per ekosistem
+# agar tidak membanjiri; setiap PR tetap harus lolos CI. Lihat docs/DEPENDENCIES.md sebelum menggabungkan
+# pembaruan versi mayor (Kotlin, AGP, Compose, Room saling terkait).
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      kotlin-compose:
+        patterns: ["org.jetbrains.kotlin*", "org.jetbrains.compose*", "com.google.devtools.ksp*", "androidx.*"]
+      lainnya:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      backend:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: docker-compose
+    directory: /deploy/homeserver
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
