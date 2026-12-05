@@ -44,6 +44,8 @@ class SyncedEntity:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # {field: versi saat terakhir berubah}; dasar merge per-field (migrasi 0007).
+    field_versions: Mapped[dict] = mapped_column(JSONB, server_default="{}", default=dict)
 
 
 class Course(SyncedEntity, Base):
