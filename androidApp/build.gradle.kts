@@ -24,6 +24,7 @@ android {
         // Naikkan setiap rilis agar APK baru bisa dipasang menimpa versi lama.
         versionCode = 3
         versionName = providers.gradleProperty("studyflow.version").get()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     val storeFilePath = signingValue("storeFile", "STUDYFLOW_KEYSTORE_FILE")
@@ -61,4 +62,11 @@ dependencies {
     implementation(libs.androidx.work.runtime)
     implementation(platform(libs.koin.bom))
     implementation(libs.koin.android)
+
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.work.testing)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
 }
