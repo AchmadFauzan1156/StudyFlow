@@ -70,3 +70,33 @@ def test_rate_limit_returns_429_with_retry_after(settings, monkeypatch, auth):
     assert res.json()["code"] == "rate_limited"
     assert 1 <= int(res.headers["Retry-After"]) <= 60
     assert client.get("/v1/me", headers=auth(uuid.uuid4())).status_code == 200
+
+
+def test_metrics_report_jobs_quota_and_queue_age(settings, factory, engine):
+    from fastapi.testclient import TestClient
+
+    from app.core.config import get_settings
+    from app.db.models import AIUsageDaily
+    from app.main import create_app
+
+    user = uuid.uuid4()
+    with factory() as s:
+        s.add_all([_job(user, "queued", "chat_answer"), _job(user, "failed")])
+        s.add(AIUsageDaily(scope="global", day=datetime.now(UTC).date(), count=7))
+        s.commit()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE ai_jobs SET run_after = now() - interval '120 seconds' WHERE status = 'queued'"))
+        conn.execute(text("UPDATE ai_jobs SET error_code = 'provider_timeout' WHERE status = 'failed'"))
+
+    app = create_app()
+    app.dependency_overrides[get_settings] = lambda: settings
+    res = TestClient(app).get("/metrics")
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/plain")
+    lines = res.text.splitlines()
+    assert "studyflow_database_up 1" in lines
+    assert any(l.startswith('studyflow_ai_jobs{type="chat_answer",status="queued"} ') for l in lines)
+    assert 'studyflow_ai_jobs_failed_24h{type="summary",error_code="provider_timeout"} 1' in lines
+    assert "studyflow_ai_quota_used 7" in lines
+    age = next(float(l.split()[-1]) for l in lines if l.startswith("studyflow_ai_queue_oldest_seconds "))
+    assert 115 <= age < 600

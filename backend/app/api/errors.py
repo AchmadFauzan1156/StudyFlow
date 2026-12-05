@@ -61,8 +61,8 @@ def _log_access(request: Request, status: int, started: float) -> None:
     """Satu baris per permintaan. Path memakai template rute (tanpa ID) dan tanpa query string."""
     route = request.scope.get("route")
     path = getattr(route, "path", None) or request.url.path
-    if path.startswith("/health"):
-        return  # healthcheck Docker tiap 10 detik hanya akan membanjiri log
+    if path.startswith("/health") or path == "/metrics":
+        return  # healthcheck dan scrape berkala hanya akan membanjiri log
     user_id = getattr(request.state, "user_id", None)
     access_logger.info(
         "%s %s %s", request.method, path, status,

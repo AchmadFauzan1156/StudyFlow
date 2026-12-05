@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     log_format: str = "text"
     # Batas permintaan ber-token per pengguna per menit (jendela geser, per proses API). 0 = mati.
     rate_limit_per_minute: int = 300
+    # Sentry opsional (galat API dan worker). Kosong = mati. Tanpa data pribadi; trace mati secara default.
+    sentry_dsn: SecretStr | None = None
+    sentry_traces_sample_rate: float = 0.0
 
     # ---------- Pembersihan berkala (dijalankan worker) ----------
     cleanup_interval_hours: float = 24.0
