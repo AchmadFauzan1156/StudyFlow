@@ -83,7 +83,12 @@ class AndroidReminderPlatform(private val context: Context) : ReminderPlatform {
             Intent(context, ReminderAlarmReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        if (atMillis == null) alarms.cancel(pending) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
+        if (atMillis == null) {
+            alarms.cancel(pending)
+            pending.cancel()
+        } else {
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
+        }
     }
 }
 
