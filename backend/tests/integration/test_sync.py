@@ -322,3 +322,21 @@ def test_rows_without_field_history_fall_back_to_conflict(client, auth, engine):
     [r] = push(client, auth, ALICE, _with_fields(
         mutation("course", course_id, "update", 1, {"name": "Kriptografi", "semester": "5"}), "semester"))
     assert r["status"] == "conflict"
+
+
+def test_rebased_follow_up_edit_does_not_revert_merged_fields(client, auth):
+    course_id = create_course(client, auth, ALICE)
+    task_id = uuid.uuid4()
+    push(client, auth, ALICE, mutation("task", task_id, "create", payload=_task_payload(course_id)))
+    push(client, auth, ALICE, _with_fields(  # perangkat lain: judul (v2)
+        mutation("task", task_id, "update", 1, _task_payload(course_id, title="Dari HP")), "title"))
+    push(client, auth, ALICE, _with_fields(  # perangkat ini: status, digabung (v3)
+        mutation("task", task_id, "update", 1, _task_payload(course_id, status="DONE")), "status"))
+    # Edit berikutnya di perangkat ini sudah di-rebase ke v3, tetapi payloadnya masih memuat judul lama.
+    [r] = push(client, auth, ALICE, _with_fields(
+        mutation("task", task_id, "update", 3, _task_payload(course_id, status="DONE", description="catatan")),
+        "description"))
+    assert r["status"] == "applied"
+    changes, _ = pull_all(client, auth, ALICE)
+    task = next(c["entity"] for c in changes if c["entity"]["id"] == str(task_id))
+    assert (task["title"], task["status"], task["description"]) == ("Dari HP", "DONE", "catatan")

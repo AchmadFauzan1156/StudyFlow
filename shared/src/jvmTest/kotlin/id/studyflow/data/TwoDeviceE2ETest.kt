@@ -5,6 +5,7 @@ import id.studyflow.data.ai.NoteReadiness
 import id.studyflow.data.remote.AccessTokenProvider
 import id.studyflow.data.repository.EntityType
 import id.studyflow.data.repository.TaskInput
+import id.studyflow.domain.TaskStatus
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpSend
 import io.ktor.client.plugins.plugin
@@ -100,6 +101,33 @@ class TwoDeviceE2ETest {
         assertTrue(b.tasks.observeAll().first().isEmpty())
         assertTrue(b.db.outboxDao().getAll().isEmpty())
         assertTrue(b.conflicts.observeConflicts().first().isEmpty())
+    }
+
+    @Test
+    fun editsToDifferentFieldsMergeWithoutConflict() = runBlocking<Unit> {
+        if (!enabled) return@runBlocking
+        val user = UUID.randomUUID().toString()
+        val a = device(user)
+        val b = device(user)
+        val courseId = a.courses.create("Basis Data", null)
+        val taskId = a.tasks.create(courseId, TaskInput("Laporan", "", a.clock.now + 86_400_000, "Asia/Jakarta"))
+        a.sync.syncOnce()
+        b.sync.syncOnce()
+
+        // A mengganti judul, B (belum menerima perubahan A) menandai selesai.
+        val task = a.tasks.get(taskId)!!
+        a.tasks.update(taskId, TaskInput("Laporan akhir", task.description, task.dueAt, task.timeZoneId))
+        b.tasks.setStatus(taskId, TaskStatus.DONE)
+        assertEquals(1, a.sync.syncOnce().pushed)
+        val report = b.sync.syncOnce()
+        assertEquals(0, report.conflicts, "field berbeda digabung otomatis")
+        a.sync.syncOnce()
+
+        for (device in listOf(a, b)) {
+            val merged = device.tasks.get(taskId)!!
+            assertEquals("Laporan akhir", merged.title)
+            assertEquals(TaskStatus.DONE, merged.status)
+        }
     }
 
     @Test

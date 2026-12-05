@@ -95,6 +95,8 @@ data class OutboxEntity(
     val payload: String,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "retry_count") val retryCount: Int = 0,
+    /** Field payload yang diubah entri ini (dipisah koma), untuk merge per-field di server. Null = tidak diketahui. */
+    @ColumnInfo(name = "changed_fields", defaultValue = "NULL") val changedFields: String? = null,
 )
 
 /**

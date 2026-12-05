@@ -56,7 +56,7 @@ class CourseRepository(private val databases: DatabaseManager, private val mutat
                 pendingSync = true,
             )
             db.courseDao().upsert(updated)
-            enqueue(EntityType.COURSE, id, Operation.UPDATE, current.version, updated.payload())
+            enqueue(EntityType.COURSE, id, Operation.UPDATE, current.version, updated.payload(), current.payload())
         }
     }
 

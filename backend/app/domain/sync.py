@@ -306,6 +306,10 @@ def _apply(ctx: _PushContext, m: MutationIn) -> MutationResult:
     fields = _fields_from_payload(m.entity_type, payload)
     if merge_only is not None:
         fields = {k: v for k, v in fields.items() if k in merge_only}
+    elif m.operation is Operation.UPDATE and m.changed_fields is not None:
+        # Versi cocok: tetap tulis hanya field yang diubah klien. Payload entri outbox yang di-rebase setelah
+        # merge bisa memuat nilai lama untuk field yang baru saja diubah perangkat lain.
+        fields = {k: v for k, v in fields.items() if k in set(m.changed_fields)}
     if "course_id" in fields and not _parent_ok(ctx, fields["course_id"]):
         return _rejected(m, "parent_not_found")
 

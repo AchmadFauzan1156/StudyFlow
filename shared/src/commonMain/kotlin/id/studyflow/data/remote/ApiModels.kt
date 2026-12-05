@@ -59,6 +59,8 @@ data class MutationDto(
     val operation: String,
     @SerialName("base_version") val baseVersion: Int,
     val payload: JsonObject,
+    // Null tidak dikirim (explicitNulls = false): server memperlakukannya seperti klien lama.
+    @SerialName("changed_fields") val changedFields: List<String>? = null,
 )
 
 @Serializable

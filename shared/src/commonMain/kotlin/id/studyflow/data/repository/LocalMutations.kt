@@ -10,6 +10,8 @@ import id.studyflow.data.local.StudyFlowDatabase
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 
 enum class EntityType { COURSE, NOTE, TASK }
 enum class Operation { CREATE, UPDATE, DELETE }
@@ -54,7 +56,19 @@ class LocalMutations(private val databases: DatabaseManager, private val clock: 
     }
 
     inner class OutboxWriter(val db: StudyFlowDatabase) {
-        suspend fun enqueue(type: EntityType, entityId: String, operation: Operation, baseVersion: Int, payload: String) {
+        /**
+         * [previousPayload]: payload sebelum edit ini (hanya untuk UPDATE). Dari selisihnya dicatat field yang
+         * berubah, sehingga server bisa menggabungkan edit bersamaan di field berbeda tanpa konflik.
+         */
+        suspend fun enqueue(
+            type: EntityType,
+            entityId: String,
+            operation: Operation,
+            baseVersion: Int,
+            payload: String,
+            previousPayload: String? = null,
+        ) {
+            val changed = previousPayload?.takeIf { operation == Operation.UPDATE }?.let { changedFields(it, payload) }
             db.outboxDao().insert(
                 OutboxEntity(
                     mutationId = ids.newId(),
@@ -64,8 +78,16 @@ class LocalMutations(private val databases: DatabaseManager, private val clock: 
                     baseVersion = baseVersion,
                     payload = payload,
                     createdAt = clock.nowMillis(),
+                    changedFields = changed?.joinToString(","),
                 ),
             )
         }
     }
+}
+
+/** Nama field yang nilainya berbeda antara dua payload JSON (objek datar). */
+internal fun changedFields(before: String, after: String): List<String> {
+    val old: JsonObject = Json.parseToJsonElement(before).jsonObject
+    val new: JsonObject = Json.parseToJsonElement(after).jsonObject
+    return (old.keys + new.keys).filter { old[it] != new[it] }.sorted()
 }

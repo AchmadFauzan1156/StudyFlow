@@ -58,7 +58,7 @@ class NoteRepository(private val databases: DatabaseManager, private val mutatio
                 pendingSync = true,
             )
             db.noteDao().upsert(updated)
-            enqueue(EntityType.NOTE, id, Operation.UPDATE, current.version, updated.payload())
+            enqueue(EntityType.NOTE, id, Operation.UPDATE, current.version, updated.payload(), current.payload())
         }
     }
 
