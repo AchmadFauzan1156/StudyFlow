@@ -27,8 +27,12 @@ _QUERIES = {
         "SELECT type, coalesce(error_code, 'unknown'), count(*) FROM ai_jobs "
         "WHERE status = 'failed' AND updated_at > now() - interval '24 hours' GROUP BY 1, 2"
     ),
-    "quota": "SELECT count FROM ai_usage_daily WHERE scope = 'global' AND day = :day",
-    "users_today": "SELECT count(*) FROM ai_usage_daily WHERE scope <> 'global' AND day = :day",
+    "quota": "SELECT scope, count FROM ai_usage_daily WHERE scope IN ('global', 'global:idx') AND day = :day",
+    # Scope pengguna untuk AI generatif adalah UUID polos (lihat ai.generative_scopes); indexing memakai idx:.
+    "users_today": (
+        "SELECT count(*) FROM ai_usage_daily WHERE day = :day AND count > 0 "
+        "AND scope NOT LIKE 'global%' AND scope NOT LIKE 'idx:%'"
+    ),
     "documents": "SELECT status, count(*) FROM document_versions GROUP BY status",
 }
 
@@ -64,7 +68,7 @@ def collect(settings: Settings) -> str:
             jobs = conn.execute(text(_QUERIES["jobs"])).all()
             oldest = float(conn.execute(text(_QUERIES["oldest"])).scalar_one())
             failed = conn.execute(text(_QUERIES["failed"])).all()
-            quota = conn.execute(text(_QUERIES["quota"]), {"day": today}).scalar_one_or_none() or 0
+            quota = dict(conn.execute(text(_QUERIES["quota"]), {"day": today}).all())
             users_today = conn.execute(text(_QUERIES["users_today"]), {"day": today}).scalar_one()
             documents = conn.execute(text(_QUERIES["documents"])).all()
     except Exception:  # noqa: BLE001 - cukup laporkan database tidak terjangkau
@@ -77,8 +81,11 @@ def collect(settings: Settings) -> str:
     out.metric("studyflow_ai_queue_oldest_seconds", "Umur job siap jalan tertua yang belum diambil", [({}, oldest)])
     out.metric("studyflow_ai_jobs_failed_24h", "Job AI gagal dalam 24 jam terakhir per jenis dan kode galat",
                [({"type": t, "error_code": e}, n) for t, e, n in failed])
-    out.metric("studyflow_ai_quota_used", "Kuota AI global terpakai hari ini (UTC)", [({}, quota)])
-    out.metric("studyflow_ai_quota_limit", "Batas kuota AI global per hari", [({}, settings.ai_global_daily_limit)])
+    out.metric("studyflow_ai_quota_used", "Kuota global terpakai hari ini (UTC): generate = rangkuman/kuis/jawaban",
+               [({"kind": "generate"}, quota.get("global", 0)), ({"kind": "index"}, quota.get("global:idx", 0))])
+    out.metric("studyflow_ai_quota_limit", "Batas kuota global per hari",
+               [({"kind": "generate"}, settings.ai_global_daily_limit),
+                ({"kind": "index"}, settings.index_global_daily_limit)])
     out.metric("studyflow_ai_active_users_today", "Pengguna yang memakai AI hari ini", [({}, users_today)])
     out.metric("studyflow_document_versions", "Versi dokumen PDF per status",
                [({"status": s}, n) for s, n in documents])

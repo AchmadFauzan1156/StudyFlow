@@ -82,7 +82,10 @@ def test_metrics_report_jobs_quota_and_queue_age(settings, factory, engine):
     user = uuid.uuid4()
     with factory() as s:
         s.add_all([_job(user, "queued", "chat_answer"), _job(user, "failed")])
-        s.add(AIUsageDaily(scope="global", day=datetime.now(UTC).date(), count=7))
+        day = datetime.now(UTC).date()
+        s.add_all([AIUsageDaily(scope="global", day=day, count=7), AIUsageDaily(scope="global:idx", day=day, count=2),
+                   AIUsageDaily(scope=str(user), day=day, count=7), AIUsageDaily(scope=f"idx:{user}", day=day, count=2),
+                   AIUsageDaily(scope=str(uuid.uuid4()), day=day, count=0)])
         s.commit()
     with engine.begin() as conn:
         conn.execute(text("UPDATE ai_jobs SET run_after = now() - interval '120 seconds' WHERE status = 'queued'"))
@@ -97,6 +100,8 @@ def test_metrics_report_jobs_quota_and_queue_age(settings, factory, engine):
     assert "studyflow_database_up 1" in lines
     assert any(l.startswith('studyflow_ai_jobs{type="chat_answer",status="queued"} ') for l in lines)
     assert 'studyflow_ai_jobs_failed_24h{type="summary",error_code="provider_timeout"} 1' in lines
-    assert "studyflow_ai_quota_used 7" in lines
+    assert 'studyflow_ai_quota_used{kind="generate"} 7' in lines
+    assert 'studyflow_ai_quota_used{kind="index"} 2' in lines
+    assert "studyflow_ai_active_users_today 1" in lines
     age = next(float(l.split()[-1]) for l in lines if l.startswith("studyflow_ai_queue_oldest_seconds "))
     assert 115 <= age < 600
