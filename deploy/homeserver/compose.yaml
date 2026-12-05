@@ -21,6 +21,7 @@ x-backend: &backend
     STUDYFLOW_STORAGE_BACKEND: local
     STUDYFLOW_STORAGE_LOCAL_DIR: /data/storage
     STUDYFLOW_EMBEDDED_WORKER: "false"
+    STUDYFLOW_LOG_FORMAT: json
   volumes:
     - ${DATA_DIR:-/opt/studyflow/data}/storage:/data/storage
   depends_on:
@@ -88,8 +89,8 @@ services:
 
   api:
     <<: *backend
-    # Migrasi database dulu, baru API. Header proxy dari Caddy dipercaya untuk alamat klien di log.
-    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
+    # Migrasi database dulu, baru API. Log akses ditulis aplikasi (JSON, dengan user_id dan durasi).
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*' --no-access-log"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=3)"]
       interval: 10s

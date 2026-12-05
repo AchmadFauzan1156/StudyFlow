@@ -20,7 +20,7 @@ from app.db.models import AIJob, ChatMessage, ChatThread, Document, DocumentVers
 from app.documents.chunking import chunk_pages
 from app.documents.pdf import PdfRejected, extract_pages
 from app.documents.storage import BlobStorage, StorageError
-from app.domain import ai, documents
+from app.domain import ai, documents, maintenance
 from app.domain.quiz import QuizValidationError, validate_quiz
 from app.providers.base import (
     AIProvider,
@@ -60,11 +60,13 @@ class Worker:
         self.sleep = sleep
         self.clock = clock
         self._last_call: float | None = None
+        self._last_cleanup: float | None = None
 
     def run_forever(self, poll_seconds: float = 2.0, stop: threading.Event | None = None) -> None:
         """Memproses job terus-menerus; berhenti setelah [stop] di-set (mode tertanam di proses API)."""
         logger.info("Worker AI berjalan")
         while stop is None or not stop.is_set():
+            self.maybe_cleanup()
             try:
                 busy = self.run_once()
             except Exception:
@@ -77,6 +79,23 @@ class Worker:
                 else:
                     stop.wait(poll_seconds)
         logger.info("Worker AI berhenti")
+
+    def maybe_cleanup(self) -> None:
+        """Pembersihan data kedaluwarsa saat mulai lalu tiap cleanup_interval_hours. Gagal = dicoba lagi nanti."""
+        now = self.clock()
+        if self._last_cleanup is not None and now - self._last_cleanup < self.settings.cleanup_interval_hours * 3600:
+            return
+        self._last_cleanup = now
+        try:
+            with self.session_factory() as session:
+                removed = maintenance.purge_expired(
+                    session,
+                    mutation_retention_days=self.settings.sync_mutation_retention_days,
+                    job_retention_days=self.settings.ai_job_retention_days,
+                )
+            logger.info("Pembersihan berkala selesai", extra={"removed": removed})
+        except Exception:
+            logger.exception("Pembersihan berkala gagal; dicoba lagi pada jadwal berikutnya")
 
     def run_once(self) -> bool:
         """Memproses satu job jika ada. Mengembalikan False jika antrean kosong."""

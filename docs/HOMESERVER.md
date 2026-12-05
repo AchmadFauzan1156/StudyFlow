@@ -69,6 +69,23 @@ Endpoint admin GoTrue diblokir Caddy (`/auth/v1/admin*` membalas 404), jadi hany
 
 Migrasi database berjalan otomatis setiap container `api` dimulai (`alembic upgrade head`).
 
+Log API dan worker berformat JSON, satu baris per kejadian. Setiap permintaan tercatat dengan `request_id`
+(sama dengan header `X-Request-ID` di respons), `user_id`, `status`, dan `duration_ms`. Contoh:
+
+```sh
+docker compose logs --no-log-prefix api | grep '"status": 5'          # error server
+docker compose logs --no-log-prefix api | grep '<request_id dari aplikasi>'
+docker compose logs --no-log-prefix worker | grep -v '"level": "info"'  # peringatan dan error worker
+```
+
+Pengaman otomatis:
+
+- Setiap pengguna dibatasi `STUDYFLOW_RATE_LIMIT_PER_MINUTE` permintaan per menit (default 300); lebih dari
+  itu dibalas 429 dengan header `Retry-After`. Kuota AI harian diatur terpisah.
+- Worker membersihkan data sementara saat mulai lalu tiap 24 jam: bukti idempotensi sync lebih dari 90 hari dan
+  job AI selesai lebih dari 30 hari yang tidak dirujuk hasil apa pun. Catatan yang dihapus pengguna (tombstone)
+  tidak dibersihkan agar perangkat yang lama offline tetap tahu catatan itu sudah dihapus.
+
 ## Backup dan pemulihan
 
 `studyflow-backup.timer` menjalankan `scripts/backup.sh` setiap hari pukul 02.30. Isinya dump database
