@@ -1,18 +1,23 @@
 package id.studyflow.data.remote
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readUTF8Line
 import kotlinx.serialization.KSerializer
 
 /** Error dari API StudyFlow dengan format {code, message, request_id}. */
@@ -55,6 +60,51 @@ class ApiCaller(val client: HttpClient, private val baseUrl: () -> String, priva
             )
         }
         return response
+    }
+
+    /**
+     * Membaca Server-Sent Events dari [path] dan memanggil [onEvent] dengan nama tiap event. Kembali normal saat
+     * server menutup stream; melempar [ApiException]/[NotAuthenticatedException] seperti [send].
+     */
+    suspend fun events(path: String, onEvent: suspend (String) -> Unit) {
+        var refreshed = false
+        while (true) {
+            val token = tokens.accessToken(refreshed) ?: throw NotAuthenticatedException()
+            val unauthorized = client.prepareGet(url(path)) {
+                authorize(token)
+                timeout {
+                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                    // Server mengirim heartbeat tiap 15 detik; diam lebih lama berarti koneksi putus.
+                    socketTimeoutMillis = SSE_IDLE_TIMEOUT_MS
+                }
+            }.execute { response ->
+                if (response.status == HttpStatusCode.Unauthorized) return@execute true
+                if (!response.status.isSuccess()) {
+                    throw ApiException(
+                        response.status.value,
+                        "http_${response.status.value}",
+                        "Stream tidak tersedia",
+                    )
+                }
+                val channel = response.bodyAsChannel()
+                var event: String? = null
+                while (true) {
+                    val line = channel.readUTF8Line() ?: break
+                    when {
+                        line.startsWith("event:") -> event = line.removePrefix("event:").trim()
+                        line.isEmpty() -> event?.let { onEvent(it) }.also { event = null }
+                    }
+                }
+                false
+            }
+            if (!unauthorized) return
+            if (refreshed) throw NotAuthenticatedException()
+            refreshed = true
+        }
+    }
+
+    private companion object {
+        const val SSE_IDLE_TIMEOUT_MS = 45_000L
     }
 }
 

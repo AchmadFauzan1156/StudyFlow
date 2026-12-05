@@ -7,11 +7,16 @@ import id.studyflow.data.ai.AiException
 import id.studyflow.data.ai.AiRepository
 import id.studyflow.data.remote.AiInfoDto
 import id.studyflow.data.remote.MessageDto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class AskUiState(
@@ -104,13 +109,39 @@ class AskViewModel(private val courseId: String, private val ai: AiRepository, p
         }
     }
 
+    /**
+     * Selama ada jawaban yang ditunggu: dengarkan event SSE dari server dan muat ulang saat status berubah.
+     * Bila stream gagal (server lama, jaringan memutus koneksi panjang), kembali ke polling berjeda.
+     */
     private fun startPolling() {
         if (polling?.isActive == true) return
-        polling = pollWhile({ _state.value.waiting }) { reload() }
+        val threadId = _state.value.threadId ?: return
+        polling = viewModelScope.launch {
+            var fallbackDelay = POLL_START_MS
+            while (_state.value.waiting) {
+                try {
+                    coroutineScope {
+                        ai.threadEvents(threadId) {
+                            reload()
+                            if (!_state.value.waiting) this@coroutineScope.cancel()
+                        }
+                    }
+                    fallbackDelay = POLL_START_MS
+                } catch (e: CancellationException) {
+                    if (!isActive) throw e
+                } catch (e: Exception) {
+                    delay(fallbackDelay)
+                    reload()
+                    fallbackDelay = minOf(fallbackDelay + 1_000L, POLL_MAX_MS)
+                }
+            }
+        }
     }
 
     private companion object {
         const val MAX_QUESTION = 1_000
+        const val POLL_START_MS = 2_000L
+        const val POLL_MAX_MS = 10_000L
     }
 }
 
