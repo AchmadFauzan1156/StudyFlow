@@ -26,3 +26,14 @@ def test_unknown_route_uses_error_format(client):
 def test_request_id_is_not_taken_from_client(client):
     res = client.get("/health", headers={"X-Request-ID": "attacker-controlled"})
     assert res.headers["X-Request-ID"] != "attacker-controlled"
+
+
+def test_health_live_matches_health(client):
+    assert client.get("/health/live").json() == client.get("/health").json()
+
+
+def test_ready_fails_without_database(client):
+    res = client.get("/health/ready")
+    assert res.status_code == 503
+    assert res.json() == {"status": "fail", "checks": {"database": "unconfigured", "queue": "skipped",
+                                                       "worker": "external"}}

@@ -7,9 +7,12 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import AIProviderKind, AppEnv, EmbeddingProviderKind, Settings
+from app.db.models import AIJob
 from app.documents.storage import LocalStorage, StorageError
+from app.domain import ai
 from app.domain.schemas import AnswerDraft, GenerationResult
 from app.eval.rag_eval import evaluate
+from app.providers.base import ProviderRejectedError
 from app.providers.fake import FakeEmbedder, FakeProvider
 from app.worker.runner import Worker
 from tests.integration.conftest import JWT_SECRET, SUPABASE_URL, TEST_DB_URL
@@ -286,3 +289,79 @@ def test_rag_fixture_retrieval_baseline():
     report = evaluate(FIXTURE, FakeEmbedder(AppEnv.TEST, 768), top_k=3)
     assert report.total == 6 and len(report.relevant_distances) == 6
     assert min(report.out_of_scope_distances) > max(report.relevant_distances), report
+
+
+# ---------- Antrean, lease, dan status indexing ----------
+
+
+class _BrokenEmbedder(FakeEmbedder):
+    """Embedder yang gagal dengan exception tertentu untuk embed_documents."""
+
+    def __init__(self, error: Exception, dim: int) -> None:
+        super().__init__(AppEnv.TEST, dim)
+        self.error = error
+
+    def embed_documents(self, texts, title=None):
+        raise self.error
+
+
+def _worker_with(engine, settings, storage, embedder) -> Worker:
+    return Worker(sessionmaker(bind=engine, expire_on_commit=False), settings, FakeProvider(AppEnv.TEST), embedder,
+                  storage, sleep=lambda s: None)
+
+
+def test_chat_job_is_claimed_before_older_index_job(client, auth, worker, engine):
+    course_id, _ = ready_document(client, auth, worker)
+    assert upload(client, auth, course_id, make_pdf(KRIPTO["pages"]), title="Materi kedua").status_code == 202
+    _, res = ask(client, auth, course_id, "Apa itu RSA?")
+    assert res.status_code == 202, res.text
+    with sessionmaker(bind=engine)() as session:
+        job_id, _ = ai.claim_next_job(session, lease_seconds=60)
+        assert session.get(AIJob, job_id).type == "chat_answer"
+
+
+def test_lease_cannot_be_extended_by_stale_attempt(client, auth, engine):
+    course_id = create_course(client, auth)
+    upload(client, auth, course_id, make_pdf(KRIPTO["pages"]))
+    factory = sessionmaker(bind=engine)
+    with factory() as session:
+        job_id, attempt = ai.claim_next_job(session, lease_seconds=60)
+    with factory() as session:
+        assert ai.extend_lease(session, job_id, attempt, 600) is True
+        assert ai.extend_lease(session, job_id, attempt - 1, 600) is False
+    with engine.connect() as conn:
+        remaining = conn.execute(text("SELECT lease_until - now() FROM ai_jobs WHERE id = :id"), {"id": job_id})
+        assert remaining.scalar_one().total_seconds() > 500
+
+
+def test_rejected_embedding_marks_document_failed(client, auth, engine, settings, storage):
+    course_id = create_course(client, auth)
+    doc = upload(client, auth, course_id, make_pdf(KRIPTO["pages"])).json()
+    process_all(_worker_with(engine, settings, storage,
+                             _BrokenEmbedder(ProviderRejectedError("ditolak"), settings.embedding_dim)))
+    result = client.get(f"/v1/documents/{doc['id']}", headers=auth(ALICE)).json()
+    assert (result["status"], result["error_code"]) == ("failed", "provider_rejected")
+
+
+def test_unexpected_error_requeues_then_fails_document(client, auth, engine, settings, storage):
+    course_id = create_course(client, auth)
+    doc = upload(client, auth, course_id, make_pdf(KRIPTO["pages"])).json()
+    w = _worker_with(engine, settings, storage, _BrokenEmbedder(RuntimeError("bug"), settings.embedding_dim))
+    assert w.run_once()
+    status = client.get(f"/v1/documents/{doc['id']}", headers=auth(ALICE)).json()["status"]
+    assert status == "queued", "dokumen tidak boleh tertinggal di processing"
+
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE ai_jobs SET run_after = now()"))
+    assert w.run_once()
+    result = client.get(f"/v1/documents/{doc['id']}", headers=auth(ALICE)).json()
+    assert (result["status"], result["error_code"]) == ("failed", "internal_error")
+    assert client.get("/v1/ai/info", headers=auth(ALICE)).status_code in (200, 503)
+
+
+def test_list_documents_returns_latest_version_of_each(client, auth, worker):
+    course_id, first = ready_document(client, auth, worker)
+    second = upload(client, auth, course_id, make_pdf(KRIPTO["pages"]), title="Materi kedua").json()
+    listed = client.get("/v1/documents", headers=auth(ALICE), params={"course_id": str(course_id)}).json()
+    assert [d["id"] for d in listed] == [second["id"], first["id"]]
+    assert [d["status"] for d in listed] == ["queued", "ready"]

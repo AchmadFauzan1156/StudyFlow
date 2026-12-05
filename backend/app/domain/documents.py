@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -117,6 +118,20 @@ def latest_version(session: Session, doc: Document) -> DocumentVersion:
         select(DocumentVersion).where(DocumentVersion.document_id == doc.id, DocumentVersion.user_id == doc.user_id)
         .order_by(DocumentVersion.version_number.desc())
     ).first()
+
+
+def latest_versions(session: Session, user_id: uuid.UUID,
+                    document_ids: list[uuid.UUID]) -> dict[uuid.UUID, DocumentVersion]:
+    """Versi terbaru banyak dokumen dalam satu query (DISTINCT ON), menggantikan satu query per dokumen."""
+    if not document_ids:
+        return {}
+    rows = session.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.user_id == user_id, DocumentVersion.document_id.in_(document_ids))
+        .order_by(DocumentVersion.document_id, DocumentVersion.version_number.desc())
+        .ext(distinct_on(DocumentVersion.document_id))
+    ).all()
+    return {v.document_id: v for v in rows}
 
 
 # ---------- Hapus ----------
