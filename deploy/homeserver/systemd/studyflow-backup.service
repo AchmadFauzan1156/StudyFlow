@@ -1,0 +1,10 @@
+[Unit]
+Description=Backup StudyFlow (database, PDF, konfigurasi) ke restic
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/studyflow/app/deploy/homeserver/scripts/backup.sh
+Nice=10
+IOSchedulingClass=idle
