@@ -55,6 +55,17 @@ class Settings(BaseSettings):
 
     app_env: AppEnv = AppEnv.DEVELOPMENT
     cors_origins: list[str] = []
+    # text (development) atau json (server: satu objek JSON per baris).
+    log_format: str = "text"
+    # Batas permintaan ber-token per pengguna per menit (jendela geser, per proses API). 0 = mati.
+    rate_limit_per_minute: int = 300
+
+    # ---------- Pembersihan berkala (dijalankan worker) ----------
+    cleanup_interval_hours: float = 24.0
+    # Bukti idempotensi push. Harus lebih lama dari masa offline terlama klien yang masih menyimpan outbox.
+    sync_mutation_retention_days: int = 90
+    # Job AI yang sudah selesai/gagal; hasilnya (ringkasan, kuis, jawaban) tetap disimpan.
+    ai_job_retention_days: int = 30
 
     database_url: str | None = None
 

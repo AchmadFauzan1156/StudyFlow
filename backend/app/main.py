@@ -9,7 +9,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api import ai, documents, health, progress, sync
 from app.api.errors import install_error_handling
+from app.api.ratelimit import RateLimiter
 from app.core.config import Settings, get_settings
+from app.core.logging import configure_logging
 from app.worker.bootstrap import build_worker
 from app.worker.runner import Worker
 
@@ -19,20 +21,9 @@ logger = logging.getLogger("studyflow.api")
 WORKER_STOP_TIMEOUT_SECONDS = 10.0
 
 
-def _configure_logging() -> None:
-    """Uvicorn hanya mengonfigurasi lognya sendiri; pasang handler untuk logger aplikasi sekali saja."""
-    package_logger = logging.getLogger("studyflow")
-    if not package_logger.handlers:
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-        package_logger.addHandler(handler)
-        package_logger.setLevel(logging.INFO)
-        package_logger.propagate = False
-
-
 def create_app(worker_factory: Callable[[Settings], Worker | None] = build_worker) -> FastAPI:
-    _configure_logging()
     settings = get_settings()
+    configure_logging(settings.log_format)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -63,6 +54,7 @@ def create_app(worker_factory: Callable[[Settings], Worker | None] = build_worke
 
     app = FastAPI(title="StudyFlow API", version=__version__, lifespan=lifespan)
     app.state.embedded_worker_thread = None
+    app.state.rate_limiter = RateLimiter(settings.rate_limit_per_minute)
     install_error_handling(app)
     if settings.cors_origins:
         app.add_middleware(
