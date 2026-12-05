@@ -63,11 +63,14 @@ Endpoint admin GoTrue diblokir Caddy (`/auth/v1/admin*` membalas 404), jadi hany
 | --- | --- |
 | Status layanan | `docker compose ps` |
 | Log API atau worker | `docker compose logs -f --tail 100 api worker` |
-| Memperbarui ke versi terbaru | `git -C /opt/studyflow/app pull && docker compose up -d --build` |
+| Memperbarui ke versi terbaru | `git -C /opt/studyflow/app pull && docker compose up -d --build && docker compose restart caddy` |
 | Restart satu layanan | `docker compose restart api` |
 | Masuk ke database | `docker compose exec db psql -U postgres -d studyflow` |
 
 Migrasi database berjalan otomatis setiap container `api` dimulai (`alembic upgrade head`).
+
+`Caddyfile` dipasang sebagai satu berkas, jadi Caddy tetap memakai isi lama setelah `git pull` sampai
+container-nya di-restart; karena itu perintah pembaruan selalu diakhiri `docker compose restart caddy`.
 
 Log API dan worker berformat JSON, satu baris per kejadian. Setiap permintaan tercatat dengan `request_id`
 (sama dengan header `X-Request-ID` di respons), `user_id`, `status`, dan `duration_ms`. Contoh:
