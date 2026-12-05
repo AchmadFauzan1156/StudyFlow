@@ -40,7 +40,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: buang kode dan resource yang tidak dipakai, perkecil APK. Aturan tambahan di proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Tanpa keystore, APK release tetap dibuat tetapi tidak bertanda tangan (tidak bisa dipasang).
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
