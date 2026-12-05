@@ -101,7 +101,12 @@ class Worker:
         except Exception:
             logger.exception("Job %s gagal tak terduga", job_id)
             with self.session_factory() as session:
-                ai.reschedule(session, job_id, attempt, backoff_seconds(attempt), "internal_error")
+                if attempt >= self.settings.ai_max_attempts:
+                    ai.fail(session, job_id, attempt, "internal_error")
+                else:
+                    ai.reschedule(session, job_id, attempt, backoff_seconds(attempt), "internal_error")
+        if job_type == "index_document":
+            self._sync_version_status(job_id)
         return True
 
     # ---------- Pemanggilan provider dengan aturan retry bersama ----------
@@ -210,8 +215,15 @@ class Worker:
 
         chunks = chunk_pages(extracted.pages, self.settings.chunk_words, self.settings.chunk_overlap_words)
         model_id = self.embedder.model
-        vectors = self._call(job_id, attempt, lambda: self.embedder.embed_documents([c.text for c in chunks], title),
-                             model_id)
+        texts = [c.text for c in chunks]
+        batch = max(1, self.settings.embedding_batch_size)
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), batch):
+            # Lease diperpanjang tiap batch agar PDF besar tidak diambil ulang worker lain di tengah jalan.
+            self._extend_lease(job_id, attempt)
+            part = texts[start:start + batch]
+            vectors += self._call(job_id, attempt, lambda part=part: self.embedder.embed_documents(part, title),
+                                  model_id)
 
         with self.session_factory() as session:
             job = ai.lock_owned_job(session, job_id, attempt)
@@ -224,6 +236,30 @@ class Worker:
                 ai.fail(session, job_id, attempt, "source_deleted")
                 return
             ai.mark_succeeded(session, job, version_id, model_id, input_units=len(chunks))
+            session.commit()
+
+    def _extend_lease(self, job_id: uuid.UUID, attempt: int) -> None:
+        with self.session_factory() as session:
+            if not ai.extend_lease(session, job_id, attempt, self.settings.ai_job_lease_seconds):
+                raise _Stop
+
+    def _sync_version_status(self, job_id: uuid.UUID) -> None:
+        """Status versi dokumen mengikuti job indexing yang belum berhasil, agar tidak tertinggal di `processing`."""
+        with self.session_factory() as session:
+            job = session.get(AIJob, job_id)
+            version = None if job is None else session.scalars(
+                select(DocumentVersion).where(DocumentVersion.id == job.source_id,
+                                              DocumentVersion.user_id == job.user_id)
+            ).one_or_none()
+            if job is None or version is None or version.status not in ("queued", "processing"):
+                return
+            if job.status == "failed":
+                version.status = "failed"
+                version.error_code = version.error_code or job.error_code
+            elif job.status == "queued":
+                version.status = "queued"
+            else:
+                return
             session.commit()
 
     # ---------- Tanya materi ----------

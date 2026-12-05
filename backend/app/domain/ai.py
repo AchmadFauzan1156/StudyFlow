@@ -33,7 +33,10 @@ from app.domain.schemas import GenerationResult, QuizDraft, SummaryDraft
 GLOBAL_SCOPE = "global"
 
 # Kode kegagalan yang bukan kesalahan pengguna: kuota dikembalikan.
-REFUNDABLE_ERRORS = {"provider_unavailable", "provider_rejected", "invalid_output", "source_changed", "source_deleted"}
+REFUNDABLE_ERRORS = {
+    "provider_unavailable", "provider_rejected", "invalid_output", "source_changed", "source_deleted",
+    "internal_error",
+}
 
 
 def utc_today() -> date:
@@ -175,7 +178,15 @@ def claim_next_job(session: Session, lease_seconds: int) -> tuple[uuid.UUID, int
                 SELECT id FROM ai_jobs
                 WHERE (status = 'queued' AND run_after <= now())
                    OR (status = 'running' AND lease_until < now())
-                ORDER BY run_after, created_at
+                -- Job interaktif lebih dulu: jawaban chat ditunggu pengguna, indexing dan pembersihan tidak.
+                ORDER BY CASE type
+                           WHEN 'chat_answer' THEN 0
+                           WHEN 'summary' THEN 1
+                           WHEN 'quiz' THEN 1
+                           WHEN 'index_document' THEN 2
+                           ELSE 3
+                         END,
+                         run_after, created_at
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
             )
@@ -186,6 +197,23 @@ def claim_next_job(session: Session, lease_seconds: int) -> tuple[uuid.UUID, int
     ).one_or_none()
     session.commit()
     return (row.id, row.attempts) if row else None
+
+
+def extend_lease(session: Session, job_id: uuid.UUID, attempt: int, lease_seconds: int) -> bool:
+    """Memperpanjang lease job panjang (mis. indexing). False jika lease sudah diambil worker lain."""
+    row = session.execute(
+        text(
+            """
+            UPDATE ai_jobs SET lease_until = now() + make_interval(secs => :lease), heartbeat_at = now(),
+                updated_at = now()
+            WHERE id = :id AND status = 'running' AND attempts = :attempt
+            RETURNING id
+            """
+        ),
+        {"lease": lease_seconds, "id": job_id, "attempt": attempt},
+    ).one_or_none()
+    session.commit()
+    return row is not None
 
 
 def lock_owned_job(session: Session, job_id: uuid.UUID, attempt: int) -> AIJob | None:
