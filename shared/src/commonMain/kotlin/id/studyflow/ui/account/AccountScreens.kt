@@ -41,9 +41,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.studyflow.data.auth.AuthState
@@ -51,7 +57,10 @@ import id.studyflow.data.repository.EntityType
 import id.studyflow.data.sync.ConflictItem
 import id.studyflow.data.sync.ConflictSide
 import id.studyflow.data.sync.SyncPhase
+import id.studyflow.domain.DiffKind
+import id.studyflow.domain.DiffSegment
 import id.studyflow.domain.formatDateTime
+import id.studyflow.domain.wordDiff
 import id.studyflow.ui.components.EmptyState
 import id.studyflow.ui.components.GroupLabel
 import id.studyflow.ui.components.InfoCard
@@ -330,6 +339,7 @@ private fun ConflictCard(item: ConflictItem, zone: TimeZone, onKeepLocal: () -> 
             Text(typeLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             SideView("Versi di perangkat ini", item.local, zone)
             SideView("Versi di server", item.server, zone)
+            DiffView(item)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onKeepLocal, enabled = item.local != null) { Text("Pakai versi saya") }
                 OutlinedButton(onClick = onKeepServer) { Text("Pakai versi server") }
@@ -357,6 +367,46 @@ private fun SideView(label: String, side: ConflictSide?, zone: TimeZone) {
                     Text(side.body, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+    }
+}
+
+/** Perbedaan teks kedua versi: yang dicoret hanya ada di server, yang disorot hanya ada di perangkat ini. */
+@Composable
+private fun DiffView(item: ConflictItem) {
+    val local = item.local ?: return
+    if (local.deleted || item.server.deleted) return
+    val title = if (local.title != item.server.title) remember(item) { wordDiff(item.server.title, local.title) } else null
+    val body = if (local.body != item.server.body) remember(item) { wordDiff(item.server.body, local.body) } else null
+    if (title == null && body == null) return
+    val removed = SpanStyle(
+        color = MaterialTheme.colorScheme.onErrorContainer,
+        background = MaterialTheme.colorScheme.errorContainer,
+        textDecoration = TextDecoration.LineThrough,
+    )
+    val added = SpanStyle(
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+        background = MaterialTheme.colorScheme.primaryContainer,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Perbedaan", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "Dicoret: hanya di server. Disorot: hanya di perangkat ini.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        title?.let { Text(diffText(it, removed, added), style = MaterialTheme.typography.titleSmall) }
+        body?.let { Text(diffText(it, removed, added), style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+private fun diffText(segments: List<DiffSegment>, removed: SpanStyle, added: SpanStyle): AnnotatedString = buildAnnotatedString {
+    segments.forEach { segment ->
+        when (segment.kind) {
+            DiffKind.SAME -> append(segment.text)
+            DiffKind.SERVER_ONLY -> withStyle(removed) { append(segment.text) }
+            DiffKind.LOCAL_ONLY -> withStyle(added) { append(segment.text) }
         }
     }
 }
