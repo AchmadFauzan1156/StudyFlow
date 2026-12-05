@@ -7,6 +7,7 @@ import id.studyflow.data.UuidGenerator
 import id.studyflow.data.ai.AiRepository
 import id.studyflow.data.auth.SessionManager
 import id.studyflow.data.local.DatabaseManager
+import id.studyflow.data.reminders.ReminderService
 import id.studyflow.data.remote.AiApi
 import id.studyflow.data.remote.ApiCaller
 import id.studyflow.data.remote.AuthApi
@@ -73,6 +74,7 @@ val dataModule = module {
     single { SyncManager(get(), get(), get(), get(), get()) }
     single { ConflictRepository(get(), get()) }
     single { LocalImport(get(), get()) }
+    single { ReminderService(get(), get(), get(), get()) }
 }
 
 val viewModelModule = module {
@@ -83,7 +85,7 @@ val viewModelModule = module {
     viewModel { params -> NoteEditorViewModel(params[0], params[1], get()) }
     viewModel { params -> TaskEditorViewModel(params[0], params[1], get(), get()) }
     viewModel { ProgressViewModel(get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get()) }
     viewModel { AccountViewModel(get(), get(), get(), get(), get()) }
     viewModel { ConflictsViewModel(get()) }
     viewModel { params -> StudyNoteViewModel(params.get(), get(), get(), get(), get()) }
@@ -101,4 +103,7 @@ val viewModelModule = module {
 fun initKoin(platformModule: Module, appDeclaration: KoinAppDeclaration = {}) = startKoin {
     appDeclaration()
     modules(platformModule, dataModule, viewModelModule)
-}.also { it.koin.get<SyncManager>().start() }
+}.also {
+    it.koin.get<SyncManager>().start()
+    it.koin.get<ReminderService>().start()
+}

@@ -7,6 +7,8 @@ import id.studyflow.data.auth.desktopSessionStore
 import id.studyflow.data.local.DatabaseFactory
 import id.studyflow.data.local.StudyFlowDatabase
 import id.studyflow.data.local.buildDatabase
+import id.studyflow.data.reminders.DesktopReminderPlatform
+import id.studyflow.data.reminders.ReminderPlatform
 import id.studyflow.data.remote.ServerConfig
 import id.studyflow.data.remote.studyFlowDefaults
 import io.ktor.client.HttpClient
@@ -29,6 +31,7 @@ fun desktopPlatformModule(dataDir: File = desktopDataDir()) = module {
         }
     }
     single<SecureSessionStore> { desktopSessionStore(dataDir) }
+    single<ReminderPlatform> { DesktopReminderPlatform() }
     single { HttpClient(OkHttp) { studyFlowDefaults() } }
     single {
         ServerConfig(

@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.min
 
 enum class SyncPhase { IDLE, SYNCING, OFFLINE, NEEDS_LOGIN }
@@ -51,6 +53,7 @@ class SyncManager(
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
     private var started = false
     private var failures = 0
+    private val running = Mutex()
 
     fun start() {
         if (started) return
@@ -83,6 +86,16 @@ class SyncManager(
         triggers.trySend(Unit)
     }
 
+    /**
+     * Sync sekali dan tunggu hasilnya (dipakai pekerjaan latar belakang). true = berhasil atau tidak ada yang
+     * perlu dilakukan; false = gagal sementara dan sebaiknya dicoba lagi nanti.
+     */
+    suspend fun syncNow(): Boolean {
+        val state = session.state.value
+        if (state !is AuthState.SignedIn || state.sessionExpired) return true
+        return running.withLock { attempt() }
+    }
+
     private suspend fun runLoop() {
         for (trigger in triggers) {
             val state = session.state.value
@@ -91,29 +104,37 @@ class SyncManager(
                 _status.update { it.copy(phase = SyncPhase.NEEDS_LOGIN) }
                 continue
             }
-            _status.update { it.copy(phase = SyncPhase.SYNCING) }
-            try {
-                val report = engine.syncOnce()
-                failures = 0
-                _status.value = SyncStatus(SyncPhase.IDLE, clock.nowMillis(), null, report)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: NotAuthenticatedException) {
-                _status.update { it.copy(phase = SyncPhase.NEEDS_LOGIN, lastError = e.message) }
-            } catch (e: Exception) {
-                failures++
-                val message = when (e) {
-                    is ApiException -> e.message
-                    is AuthException -> e.message
-                    else -> "Tidak dapat terhubung ke server. Perubahan tetap tersimpan dan akan dikirim nanti."
-                }
-                _status.update { it.copy(phase = SyncPhase.OFFLINE, lastError = message) }
+            if (!running.withLock { attempt() }) {
                 val backoff = min(MAX_BACKOFF_MS, INITIAL_BACKOFF_MS shl min(failures - 1, 10))
                 scope.launch {
                     delay(backoff)
                     requestSync()
                 }
             }
+        }
+    }
+
+    private suspend fun attempt(): Boolean {
+        _status.update { it.copy(phase = SyncPhase.SYNCING) }
+        try {
+            val report = engine.syncOnce()
+            failures = 0
+            _status.value = SyncStatus(SyncPhase.IDLE, clock.nowMillis(), null, report)
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: NotAuthenticatedException) {
+            _status.update { it.copy(phase = SyncPhase.NEEDS_LOGIN, lastError = e.message) }
+            return true
+        } catch (e: Exception) {
+            failures++
+            val message = when (e) {
+                is ApiException -> e.message
+                is AuthException -> e.message
+                else -> "Tidak dapat terhubung ke server. Perubahan tetap tersimpan dan akan dikirim nanti."
+            }
+            _status.update { it.copy(phase = SyncPhase.OFFLINE, lastError = message) }
+            return false
         }
     }
 

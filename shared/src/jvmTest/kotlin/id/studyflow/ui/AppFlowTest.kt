@@ -33,9 +33,11 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import id.studyflow.config.AppConfig
 import id.studyflow.data.InMemoryDatabases
+import id.studyflow.data.RecordingReminderPlatform
 import id.studyflow.data.auth.MemorySessionStore
 import id.studyflow.data.auth.SecureSessionStore
 import id.studyflow.data.local.DatabaseFactory
+import id.studyflow.data.reminders.ReminderPlatform
 import id.studyflow.data.remote.ServerConfig
 import id.studyflow.data.remote.studyFlowDefaults
 import id.studyflow.di.dataModule
@@ -72,6 +74,7 @@ class AppFlowTest {
                 module {
                     single<DatabaseFactory> { databases }
                     single<SecureSessionStore> { MemorySessionStore() }
+                    single<ReminderPlatform> { RecordingReminderPlatform() }
                     single { HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }) { studyFlowDefaults() } }
                     single { serverConfig }
                 },

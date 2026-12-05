@@ -84,3 +84,17 @@ class Device(
         factory.closeAll()
     }
 }
+
+/** Platform pengingat palsu: mencatat notifikasi dan jadwal alarm. */
+class RecordingReminderPlatform : id.studyflow.data.reminders.ReminderPlatform {
+    val notified = mutableListOf<id.studyflow.domain.Reminder>()
+    val scheduled = mutableListOf<Long?>()
+
+    override fun notify(reminders: List<id.studyflow.domain.Reminder>) {
+        notified += reminders
+    }
+
+    override fun scheduleNext(atMillis: Long?) {
+        scheduled += atMillis
+    }
+}
