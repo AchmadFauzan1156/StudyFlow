@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import CurrentUser
 from app.api.errors import ApiError
@@ -73,7 +74,11 @@ async def upload_document(
     # Baca maksimal batas + 1 byte agar berkas besar ditolak tanpa memuat semuanya ke memori.
     data = await file.read(settings.document_max_bytes + 1)
     name = title or (file.filename or "Dokumen").removesuffix(".pdf").removesuffix(".PDF")
-    doc, version, job = documents.upload(db, storage, settings, user_id, course_id, name, data, key)
+    # Validasi PDF, query database, dan unggah ke storage bersifat sinkron: jalankan di threadpool agar
+    # event loop tetap melayani permintaan lain selama berkas diproses.
+    doc, version, job = await run_in_threadpool(
+        documents.upload, db, storage, settings, user_id, course_id, name, data, key
+    )
     return _document_out(doc, version, job.id if job else None)
 
 
@@ -83,7 +88,8 @@ def list_documents(user_id: CurrentUser, db: DbSession, course_id: uuid.UUID) ->
         select(Document).where(Document.user_id == user_id, Document.course_id == course_id,
                                Document.deleted_at.is_(None)).order_by(Document.created_at.desc())
     ).all()
-    return [_document_out(d, documents.latest_version(db, d)) for d in docs]
+    latest = documents.latest_versions(db, user_id, [d.id for d in docs])
+    return [_document_out(d, latest[d.id]) for d in docs if d.id in latest]
 
 
 @router.get("/documents/{document_id}", response_model=DocumentOut)
