@@ -1,5 +1,18 @@
 # Progres
 
+## Checkpoint 8 — Home server dan fitur fase 2 (6 Desember 2026), rilis 0.2.2
+
+### Selesai
+- Backend dan database pindah ke home server (Debian, Docker Compose: PostgreSQL + pgvector, GoTrue, API, worker, Caddy) yang diakses lewat Tailscale Funnel; hanya Gemini yang berjalan di luar. Runbook: `docs/HOMESERVER.md`.
+- Backup restic harian ke disk yang sama dan uji restore; backup offsite ditunda sampai SSD tersedia.
+- Observabilitas: log JSON (akses dan error dengan `request_id`), rate limit per pengguna (300/menit, 429 + `Retry-After`), pembersihan berkala `sync_mutations` (90 hari) dan job AI selesai (30 hari).
+- Pengingat tenggat 24 jam dan 1 jam (Android: notifikasi + AlarmManager; Windows: tray), sakelar di Pengaturan.
+- Sync latar belakang Android tiap jam (WorkManager), juga memulihkan alarm pengingat.
+- Tanya materi: pencarian hibrida (pgvector + full-text Postgres, RRF), pertanyaan lanjutan memakai pertanyaan sebelumnya, ambang jarak 0,45 hasil kalibrasi ulang, evaluasi pipeline penuh di CI mingguan.
+- Status jawaban lewat Server-Sent Events (LISTEN/NOTIFY), polling tetap sebagai cadangan. Token streaming sengaja tidak dipakai: jawaban diverifikasi sumbernya sebelum disimpan.
+- Merge per-field: edit di field berbeda dari dua perangkat digabung tanpa konflik (`field_versions`, `changed_fields`; Room v4).
+- CI: tes instrumentasi di emulator Android, Dependabot (Gradle, uv, Actions, Docker).
+
 ## Checkpoint 7 — Kualitas dan persiapan deploy gratis (11 Oktober 2026)
 
 Spesifikasi dan rencana: `docs/superpowers/specs/2026-10-11-quality-and-free-deploy-design.md`, `docs/superpowers/plans/2026-10-11-quality-and-free-deploy.md`.
