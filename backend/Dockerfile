@@ -1,5 +1,5 @@
 # Satu image untuk API dan worker; perintah dipilih saat menjalankan container.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.19 /uv /uvx /bin/
 
