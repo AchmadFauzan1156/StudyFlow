@@ -1,0 +1,8 @@
+[Unit]
+Description=Cek kesehatan StudyFlow lewat alamat publik dan lapor ke pemantau luar
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/studyflow/app/deploy/homeserver/scripts/heartbeat.sh
