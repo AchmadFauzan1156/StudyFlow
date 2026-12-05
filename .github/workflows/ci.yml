@@ -7,6 +7,9 @@ on:
   pull_request:
     paths-ignore: ["docs/**", "**.md"]
   workflow_dispatch:
+  schedule:
+    # Mingguan (Senin 02.00 UTC): evaluasi RAG dengan embedding sungguhan mendeteksi pergeseran model.
+    - cron: "0 2 * * 1"
 
 permissions:
   contents: read
@@ -80,3 +83,49 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Tes dan build
         run: ./gradlew ktlintCheck :shared:jvmTest :androidApp:assembleDebug :desktopApp:jar --console=plain
+
+  rag-eval:
+    name: Evaluasi RAG (embedding Gemini)
+    # Butuh secret API key, jadi tidak dijalankan untuk pull request (termasuk dari fork).
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: studyflow
+          POSTGRES_PASSWORD: studyflow-dev
+          POSTGRES_DB: studyflow_eval
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U studyflow -d studyflow_eval"
+          --health-interval 2s --health-retries 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      STUDYFLOW_DATABASE_URL: postgresql+psycopg://studyflow:studyflow-dev@localhost:5432/studyflow_eval
+      STUDYFLOW_EMBEDDING_PROVIDER: gemini
+      STUDYFLOW_EMBEDDING_API_KEY: ${{ secrets.STUDYFLOW_GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lewati jika secret belum diisi
+        id: key
+        run: |
+          if [ -z "$STUDYFLOW_EMBEDDING_API_KEY" ]; then
+            echo "::notice::Secret STUDYFLOW_GEMINI_API_KEY belum diisi; evaluasi RAG dilewati."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@v10.2.0
+        if: steps.key.outputs.skip != 'true'
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - if: steps.key.outputs.skip != 'true'
+        run: uv sync --locked
+      - if: steps.key.outputs.skip != 'true'
+        run: uv run alembic upgrade head
+      - name: Retrieval hybrid pada fixture (gagal jika hit@k < 80% atau ada konteks bocor)
+        if: steps.key.outputs.skip != 'true'
+        shell: bash  # pipefail: kode keluar evaluator tidak tertutup oleh tee
+        run: uv run python -m app.eval.rag_eval tests/fixtures/rag_eval.json --min-hit-rate 0.8 | tee -a "$GITHUB_STEP_SUMMARY"

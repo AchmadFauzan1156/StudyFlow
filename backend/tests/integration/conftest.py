@@ -40,6 +40,14 @@ def engine():
     cfg = Config(os.path.join(os.path.dirname(__file__), "..", "..", "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(os.path.dirname(__file__), "..", "..", "migrations"))
     cfg.cmd_opts = type("Opts", (), {"x": [f"url={TEST_DB_URL}"]})()
+    # Sisa data dari run sebelumnya bisa melanggar constraint migrasi lama saat downgrade; kosongkan dulu.
+    pre = create_engine(TEST_DB_URL)
+    try:
+        with pre.begin() as conn:
+            if conn.execute(text("SELECT to_regclass('public.ai_jobs')")).scalar() is not None:
+                conn.execute(text(f"TRUNCATE {_DATA_TABLES}"))
+    finally:
+        pre.dispose()
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
     eng = create_engine(TEST_DB_URL)
