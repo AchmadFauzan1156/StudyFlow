@@ -1,0 +1,120 @@
+# StudyFlow di home server: database, autentikasi (GoTrue), API, worker AI, dan reverse proxy.
+# Semua layanan hanya terjangkau di jaringan Docker internal; satu-satunya pintu masuk adalah Caddy di
+# 127.0.0.1:8080, yang dibuka ke internet oleh Tailscale Funnel di host. Panduan: docs/HOMESERVER.md.
+#
+#   cp .env.example .env   # lalu isi; jangan commit
+#   docker compose up -d --build
+
+name: studyflow
+
+x-backend: &backend
+  build: ../../backend
+  image: studyflow-backend:local
+  restart: unless-stopped
+  env_file: .env
+  environment: &backend-env
+    STUDYFLOW_APP_ENV: production
+    STUDYFLOW_DATABASE_URL: postgresql+psycopg://studyflow:${APP_DB_PASSWORD}@db:5432/studyflow
+    # Issuer token GoTrue = ${PUBLIC_URL}/auth/v1; backend menurunkannya dari SUPABASE_URL.
+    STUDYFLOW_SUPABASE_URL: ${PUBLIC_URL}
+    STUDYFLOW_JWT_HS256_SECRET: ${JWT_SECRET}
+    STUDYFLOW_STORAGE_BACKEND: local
+    STUDYFLOW_STORAGE_LOCAL_DIR: /data/storage
+    STUDYFLOW_EMBEDDED_WORKER: "false"
+  volumes:
+    - ${DATA_DIR:-/opt/studyflow/data}/storage:/data/storage
+  depends_on:
+    db:
+      condition: service_healthy
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg17-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+    volumes:
+      - ${DATA_DIR:-/opt/studyflow/data}/postgres:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d studyflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    shm_size: 256mb
+    logging: *logging
+
+  auth:
+    image: supabase/auth:v2.199.0
+    restart: unless-stopped
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      PORT: "9999"
+      API_EXTERNAL_URL: ${PUBLIC_URL}/auth/v1
+      GOTRUE_SITE_URL: ${PUBLIC_URL}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${AUTH_DB_PASSWORD}@db:5432/studyflow?search_path=auth
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_ISSUER: ${PUBLIC_URL}/auth/v1
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      # Paling banyak beberapa pengguna: pendaftaran publik ditutup, akun dibuat admin (scripts/user.sh).
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED: "true"
+      GOTRUE_PASSWORD_MIN_LENGTH: "8"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9999/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    logging: *logging
+
+  api:
+    <<: *backend
+    # Migrasi database dulu, baru API. Header proxy dari Caddy dipercaya untuk alamat klien di log.
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    ports:
+      # Hanya loopback: Tailscale Funnel di host meneruskan https://<host>.ts.net ke sini.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+    logging: *logging
