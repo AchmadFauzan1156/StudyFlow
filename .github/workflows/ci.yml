@@ -50,7 +50,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
@@ -144,7 +144,7 @@ jobs:
             echo "::notice::Secret STUDYFLOW_GEMINI_API_KEY belum diisi; evaluasi RAG dilewati."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@v10.4.2
         if: steps.key.outputs.skip != 'true'
         with:
           python-version: "3.13"
