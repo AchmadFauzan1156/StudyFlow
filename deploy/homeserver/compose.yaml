@@ -35,7 +35,7 @@ x-backend: &backend
 
 services:
   db:
-    image: pgvector/pgvector:0.8.7-pg17-trixie
+    image: pgvector/pgvector:1.0.0-pg17-trixie
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
