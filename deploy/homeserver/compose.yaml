@@ -55,7 +55,7 @@ services:
     logging: *logging
 
   auth:
-    image: supabase/auth:v2.199.0
+    image: supabase/auth:v2.201.0
     restart: unless-stopped
     environment:
       GOTRUE_API_HOST: 0.0.0.0
